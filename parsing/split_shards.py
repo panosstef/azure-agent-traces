@@ -12,8 +12,18 @@ import gzip
 import json
 import os
 from pathlib import Path
+import sys
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _print_error(msg: str) -> None:
+    use_color = not os.environ.get("NO_COLOR") and (
+        bool(os.environ.get("FORCE_COLOR")) or (hasattr(sys.stderr, "isatty") and sys.stderr.isatty())
+    )
+    prefix = "\033[1;31mError:\033[0m \033[31m" if use_color else "Error: "
+    suffix = "\033[0m" if use_color else ""
+    print(f"{prefix}{msg}{suffix}", file=sys.stderr)
 
 
 def find_shards(input_dir: Path, dates: set[str] | None = None, shards: set[str] | None = None) -> list[Path]:
@@ -98,7 +108,8 @@ def main() -> None:
 
     shard_paths = find_shards(args.input, dates=dates, shards=shards)
     if not shard_paths:
-        raise SystemExit(f"No matching shards found under {args.input}")
+        _print_error(f"No matching shards found under {args.input}")
+        raise SystemExit(1)
 
     print(f"Converting {len(shard_paths)} shard(s) from {args.input} -> {args.output} (workers={args.workers})...")
 

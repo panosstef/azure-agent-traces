@@ -33,6 +33,15 @@ _DEFAULT_OUTPUT = _REPO_ROOT / "traces"
 _CHUNK_BYTES = 1024 * 1024  # 1 MiB
 
 
+def _print_error(msg: str) -> None:
+    use_color = not os.environ.get("NO_COLOR") and (
+        bool(os.environ.get("FORCE_COLOR")) or (hasattr(sys.stderr, "isatty") and sys.stderr.isatty())
+    )
+    prefix = "\033[1;31mError:\033[0m \033[31m" if use_color else "Error: "
+    suffix = "\033[0m" if use_color else ""
+    print(f"{prefix}{msg}{suffix}", file=sys.stderr)
+
+
 def _fmt_bytes(n: int) -> str:
     """Format a byte count as a human-readable string."""
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
@@ -158,11 +167,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         assets = fetch_release_assets()
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        print(f"Error fetching release metadata from {RELEASE_API_URL}: {exc}", file=sys.stderr)
+        _print_error(f"Failed fetching release metadata from {RELEASE_API_URL}: {exc}")
         return 1
 
     if not assets:
-        print("No date.*.tar.gz assets found in release.", file=sys.stderr)
+        _print_error("No date.*.tar.gz assets found in release.")
         return 1
 
     if args.dates:
@@ -170,9 +179,8 @@ def main(argv: list[str] | None = None) -> int:
         available = {a["date"] for a in assets}
         missing = sorted(wanted - available)
         if missing:
-            print(
-                f"Unknown date(s): {', '.join(missing)}. Available: {', '.join(sorted(available))}",
-                file=sys.stderr,
+            _print_error(
+                f"Unknown date(s): {', '.join(missing)}. Available: {', '.join(sorted(available))}"
             )
             return 1
         assets = [a for a in assets if a["date"] in wanted]

@@ -19,6 +19,7 @@ import argparse
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime, timezone
+import errno
 import glob
 import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +28,7 @@ import math
 import os
 from pathlib import Path
 import sqlite3
+import sys
 import time
 from urllib.parse import parse_qs, urlparse
 
@@ -1195,6 +1197,29 @@ def run_self_test(cache_dir: str) -> None:
     print(f"Self-test passed ({meta['total_sessions']} sessions indexed, HTTP + {len(METRICS)} metrics verified).")
 
 
+def _use_color() -> bool:
+    if os.environ.get("NO_COLOR"):
+        return False
+    if os.environ.get("FORCE_COLOR"):
+        return True
+    return hasattr(sys.stderr, "isatty") and sys.stderr.isatty()
+
+
+def _print_error(headline: str, detail: str | None = None, hint: str | None = None, cmd: str | None = None) -> None:
+    if _use_color():
+        R, B_R, Y, C, RST = "\033[31m", "\033[1;31m", "\033[33m", "\033[36m", "\033[0m"
+    else:
+        R = B_R = Y = C = RST = ""
+    lines = [f"{B_R}Error:{RST} {R}{headline}{RST}"]
+    if detail:
+        lines.append(f"{R}{detail}{RST}")
+    if hint:
+        lines.append(f"{Y}{hint}{RST}")
+    if cmd:
+        lines.append(f"  {cmd}{RST}")
+    print("\n".join(lines), file=sys.stderr)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Web timeline viewer & metrics server for Azure agent traces.")
     parser.add_argument("--cache-dir", default=_DEFAULT_CACHE, help="Traces root directory")
@@ -1212,13 +1237,35 @@ def main() -> None:
         run_self_test(args.cache_dir)
         return
 
-    ensure_index(args.db, args.cache_dir, dates=args.dates, shards=args.shards, reindex=args.reindex, workers=args.workers)
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(args.db))
-    print(f"Serving trace viewer at http://{args.host}:{args.port}  (Ctrl+C to stop)", flush=True)
     try:
+        server = ThreadingHTTPServer((args.host, args.port), make_handler(args.db))
+    except OSError as exc:
+        if exc.errno in (errno.EADDRINUSE, 10048):  # 10048 == WSAEADDRINUSE on Windows
+            _print_error(
+                f"Address {args.host}:{args.port} is already in use.",
+                detail=f"Something else is already running on port {args.port} (maybe another instance of trace_viewer.py).",
+                hint="Stop the other process or choose a different port, e.g.:",
+                cmd=f"python3 visualization/trace_viewer.py --port {args.port + 1}",
+            )
+        else:
+            _print_error(f"Could not bind to {args.host}:{args.port} ({exc.strerror or exc}).")
+        raise SystemExit(1)
+
+    try:
+        ensure_index(args.db, args.cache_dir, dates=args.dates, shards=args.shards, reindex=args.reindex, workers=args.workers)
+        print(f"Serving trace viewer at http://{args.host}:{args.port}  (Ctrl+C to stop)", flush=True)
         server.serve_forever()
+    except FileNotFoundError as exc:
+        _print_error(
+            str(exc),
+            hint="Download trace shards first or pass --cache-dir, e.g.:",
+            cmd="python3 download_shards.py",
+        )
+        raise SystemExit(1)
     except KeyboardInterrupt:
         print("\nStopped.")
+    finally:
+        server.server_close()
 
 
 if __name__ == "__main__":

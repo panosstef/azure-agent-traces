@@ -8,10 +8,6 @@ Utilities for splitting multi-line JSONL trace shards into individual, human-rea
 |------|-------------|
 | [`split_shards.py`](split_shards.py) | Parallel shard converter: splits each line of `date=YYYY-MM-DD/shard-XXXX.jsonl[.gz]` into its own JSON file |
 
-## Requirements
-
-Python 3 standard library only — no third-party dependencies are required.
-
 ## Usage
 
 Run from the repository root (or from inside `parsing/`):
