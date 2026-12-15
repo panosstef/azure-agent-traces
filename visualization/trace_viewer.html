@@ -1,0 +1,1938 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Azure Agent Trace Viewer</title>
+<style>
+  :root {
+    --bg: #0f1117; --panel: #161a23; --panel2: #1d2330; --border: #2a3245;
+    --text: #e6ebf5; --muted: #8b96ad; --accent: #5b9cf6;
+    --user: #a78bfa; --idle: #d97706; --llm-user: #3b82f6; --llm-agent: #6366f1;
+    --tool-ok: #10b981; --err: #ef4444; --cancel: #f59e0b; --gray: #64748b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px; padding: 8px 14px;
+    background: var(--panel); border-bottom: 1px solid var(--border); flex-shrink: 0;
+  }
+  header h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0.2px; }
+  .pill { font-size: 11px; padding: 2px 7px; border-radius: 99px; background: var(--panel2); color: var(--muted); border: 1px solid var(--border); }
+  .pill.err { background: rgba(239,68,68,.15); color: #fca5a5; border-color: rgba(239,68,68,.35); }
+  .pill.warn { background: rgba(245,158,11,.15); color: #fcd34d; border-color: rgba(245,158,11,.35); }
+  .pill.ok { background: rgba(16,185,129,.15); color: #6ee7b7; border-color: rgba(16,185,129,.35); }
+  .tabs { display: flex; gap: 4px; margin-left: auto; }
+  .tab {
+    background: transparent; border: 1px solid transparent; color: var(--muted);
+    padding: 5px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 500;
+  }
+  .tab.active { background: var(--panel2); color: var(--text); border-color: var(--border); }
+
+  .layout { display: flex; flex: 1; min-height: 0; }
+  .sidebar {
+    width: 330px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .filters { padding: 10px; border-bottom: 1px solid var(--border); display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .filters .full { grid-column: 1 / -1; }
+  label.fld { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); }
+  input, select, button {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 5px; padding: 4px 7px; font-size: 12px; font-family: inherit;
+  }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  button { cursor: pointer; background: var(--panel2); }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #09111f; border-color: var(--accent); font-weight: 600; }
+  .checks { display: flex; gap: 12px; align-items: center; font-size: 12px; color: var(--text); }
+  .checks label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+  .filter-actions { display: flex; gap: 6px; }
+  .filter-actions button { flex: 1; }
+
+  .list-bar {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 6px 10px; font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--border);
+  }
+  .session-list { flex: 1; overflow-y: auto; }
+  .sess-item {
+    padding: 8px 10px; border-bottom: 1px solid rgba(42,50,69,.5); cursor: pointer;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .sess-item:hover { background: rgba(91,156,246,.08); }
+  .sess-item.active { background: rgba(91,156,246,.16); border-left: 3px solid var(--accent); padding-left: 7px; }
+  .sess-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .sess-id { font-size: 12px; font-weight: 600; color: var(--text); }
+  .sess-sub { font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; }
+  .pager { display: flex; gap: 6px; padding: 7px 10px; border-top: 1px solid var(--border); align-items: center; justify-content: space-between; }
+
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .view { flex: 1; min-height: 0; display: none; flex-direction: column; overflow: hidden; }
+  .view.active { display: flex; }
+
+  .convo-header {
+    padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--border);
+    display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; flex-shrink: 0;
+  }
+  .stat { display: flex; flex-direction: column; }
+  .stat .k { font-size: 10px; text-transform: uppercase; color: var(--muted); letter-spacing: .4px; }
+  .stat .v { font-size: 13px; font-weight: 600; }
+
+  .toolbar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 7px 14px; background: var(--panel2); border-bottom: 1px solid var(--border); flex-shrink: 0;
+  }
+  .legend { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; font-size: 11px; color: var(--muted); align-items: center; }
+  .leg { display: inline-flex; align-items: center; gap: 4px; }
+  .leg-chip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 99px;
+    background: var(--bg); border: 1px solid var(--border); color: var(--muted); font-size: 11px; cursor: pointer;
+  }
+  .leg-chip:hover { border-color: var(--accent); color: var(--text); }
+  .leg-chip.active { background: rgba(91,156,246,.2); border-color: var(--accent); color: var(--text); font-weight: 600; }
+  .leg-chip.zero { opacity: .45; }
+  .leg-chip .cnt { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10px; opacity: .8; }
+  .dot { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+
+  .minimap-wrap {
+    height: 38px; flex-shrink: 0; background: #0a0c12; border-bottom: 1px solid var(--border);
+    position: relative; cursor: crosshair; user-select: none; overflow: hidden;
+  }
+  .timeline-wrap {
+    flex: 1; min-height: 140px; overflow-y: auto; overflow-x: hidden; position: relative;
+    background: #0c0e14; cursor: grab;
+  }
+  .timeline-wrap.panning { cursor: grabbing; }
+  svg.timeline { display: block; user-select: none; }
+  .ev-rect { cursor: pointer; transition: opacity .1s; }
+  .ev-rect:hover { opacity: .9; stroke: #fff; stroke-width: 1.5; }
+  .ev-rect.selected { stroke: #fff; stroke-width: 2; }
+  .ev-rect.active-match { stroke: #facc15; stroke-width: 2.6; filter: drop-shadow(0 0 4px rgba(250,204,21,.75)); }
+  .ev-rect.linked { stroke: #facc15; stroke-width: 2; stroke-dasharray: 3 2; }
+  .ev-rect.dimmed { opacity: .2; }
+  .turn-hdr { cursor: pointer; }
+  .turn-hdr:hover { fill: #e2e8f0; text-decoration: underline; }
+  .match-nav {
+    display: none; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 6px;
+    background: rgba(250,204,21,.12); border: 1px solid rgba(250,204,21,.4); font-size: 11.5px; color: #fef08a;
+  }
+  .match-nav button { padding: 1px 6px; font-size: 11px; }
+  .zoom-pill { font-size: 11px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; min-width: 44px; text-align: center; }
+
+  .resizer-v {
+    width: 5px; flex-shrink: 0; cursor: col-resize; background: var(--border);
+    transition: background .12s;
+  }
+  .resizer-h {
+    height: 5px; flex-shrink: 0; cursor: row-resize; background: var(--border);
+    transition: background .12s;
+  }
+  .resizer-v:hover, .resizer-h:hover, .resizer-v.dragging, .resizer-h.dragging { background: var(--accent); }
+  body.resizing { user-select: none; }
+
+  .inspector {
+    height: 290px; flex-shrink: 0; min-height: 140px; background: var(--panel); padding: 10px 12px;
+    display: flex; overflow: hidden;
+  }
+  .inspector .resizer-v { margin: 0 6px; border-radius: 3px; background: transparent; }
+  .inspector .resizer-v:hover, .inspector .resizer-v.dragging { background: var(--accent); }
+  .card {
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px;
+    display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden;
+  }
+  .card-body { flex: 1; min-height: 0; overflow: auto; }
+  .card h3 { margin: 0 0 8px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-shrink: 0; flex-wrap: wrap; }
+  .card-head h3 { margin: 0; }
+  .card-head button { padding: 2px 8px; font-size: 11px; }
+  .card-head button.active { background: var(--accent); color: #09111f; border-color: var(--accent); font-weight: 600; }
+  .json-pre {
+    margin: 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 5px; overflow: auto; font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: #cbd5e1; white-space: pre; height: 100%;
+  }
+  mark.json-hl {
+    display: inline-block; min-width: 100%; background: rgba(250, 204, 21, 0.16);
+    color: #fef08a; border-left: 3px solid #facc15; padding-left: 4px; margin-left: -7px; border-radius: 2px;
+  }
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(0,0,0,.72); z-index: 120;
+    display: none; align-items: center; justify-content: center; padding: 24px;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 9px;
+    width: min(1050px, 94vw); height: min(86vh, 820px); display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal-head {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--panel2);
+  }
+  .modal-body { flex: 1; min-height: 0; padding: 12px 14px; display: flex; flex-direction: column; }
+  .modal-body .json-pre { flex: 1; max-height: none; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12px; }
+  .kv .k { color: var(--muted); }
+  table.tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.tbl th, table.tbl td { padding: 5px 8px; text-align: left; border-bottom: 1px solid var(--border); }
+  table.tbl th { color: var(--muted); font-weight: 500; font-size: 11px; position: sticky; top: 0; background: var(--panel2); }
+  .seg-bar { display: flex; height: 12px; border-radius: 4px; overflow: hidden; margin: 6px 0 8px; background: var(--bg); }
+
+  .tooltip {
+    position: fixed; pointer-events: none; z-index: 99; display: none;
+    background: #111520; border: 1px solid var(--accent); border-radius: 6px;
+    padding: 7px 10px; font-size: 12px; max-width: 340px; box-shadow: 0 6px 20px rgba(0,0,0,.5);
+  }
+
+  /* Metrics tab */
+  .metrics-body { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+  .metric-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+  .m-btn {
+    text-align: left; padding: 10px 12px; border-radius: 7px; background: var(--panel);
+    border: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px;
+  }
+  .m-btn:hover, .m-btn.active { border-color: var(--accent); background: rgba(91,156,246,.1); }
+  .m-btn .t { font-weight: 600; font-size: 12.5px; color: var(--text); }
+  .m-btn .d { font-size: 11px; color: var(--muted); }
+  .kpi-row { display: flex; flex-wrap: wrap; gap: 10px; }
+  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 7px; padding: 10px 14px; min-width: 130px; }
+  .kpi .k { font-size: 11px; color: var(--muted); }
+  .kpi .v { font-size: 18px; font-weight: 700; margin-top: 2px; }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+  textarea.sql-box {
+    width: 100%; resize: vertical; min-height: 44px; max-height: 140px;
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 5px; padding: 5px 7px; font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  textarea.sql-box:focus { outline: none; border-color: var(--accent); }
+  .sql-help {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
+    padding: 7px 8px; font-size: 11px; color: var(--muted); display: none; max-height: 170px; overflow-y: auto;
+  }
+  .sql-help.open { display: block; }
+  .sql-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 6px; }
+  .sql-chip {
+    padding: 2px 6px; font-size: 10.5px; border-radius: 4px; background: var(--panel2);
+    border: 1px solid var(--border); color: var(--text); cursor: pointer;
+  }
+  .sql-chip:hover { border-color: var(--accent); }
+  .sql-err {
+    display: none; font-size: 11px; color: #fca5a5; background: rgba(239,68,68,.12);
+    border: 1px solid rgba(239,68,68,.35); border-radius: 5px; padding: 5px 7px; word-break: break-word;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Azure Agent Trace Viewer</h1>
+  <span id="totalBadge" class="pill">Loading index…</span>
+  <div class="tabs">
+    <button class="tab active" data-tab="timeline">Conversation Timeline</button>
+    <button class="tab" data-tab="metrics">On-Demand Metrics</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <form id="filterForm" class="filters">
+      <label class="fld full">Session ID
+        <input id="fSearch" placeholder="prefix or substring…">
+      </label>
+      <label class="fld">Date
+        <select id="fDate"><option value="">All dates</option></select>
+      </label>
+      <label class="fld">Model
+        <select id="fModel"><option value="">All models</option></select>
+      </label>
+      <label class="fld full">Tool used
+        <select id="fTool"><option value="">Any tool</option></select>
+      </label>
+      <label class="fld">Min turns
+        <input id="fMinTurns" type="number" min="0" placeholder="e.g. 2">
+      </label>
+      <label class="fld">Max turns
+        <input id="fMaxTurns" type="number" min="0" placeholder="any">
+      </label>
+      <label class="fld">Min tools
+        <input id="fMinTools" type="number" min="0" placeholder="e.g. 1">
+      </label>
+      <label class="fld">Min wall (s)
+        <input id="fMinWall" type="number" min="0" step="1" placeholder="e.g. 10">
+      </label>
+      <label class="fld">Sort by
+        <select id="fSort">
+          <option value="wall_ms">Wall time</option>
+          <option value="turns">Turns</option>
+          <option value="llm_calls">LLM calls</option>
+          <option value="tool_calls">Tool calls</option>
+          <option value="max_batch_size">Max tool batch</option>
+          <option value="prompt_tokens">Prompt tokens</option>
+          <option value="cache_pct">Cache %</option>
+          <option value="failed_tools">Errors</option>
+          <option value="start_ms">Start time</option>
+        </select>
+      </label>
+      <label class="fld">Order
+        <select id="fOrder">
+          <option value="desc">Desc</option>
+          <option value="asc">Asc</option>
+        </select>
+      </label>
+      <div class="checks full">
+        <label><input id="fErrors" type="checkbox"> Has errors</label>
+        <label><input id="fCompaction" type="checkbox"> Compaction</label>
+      </div>
+      <div class="fld full">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span>SQL WHERE <span style="opacity:.7">(read-only)</span></span>
+          <a href="#" id="sqlHelpToggle" style="color:var(--accent);text-decoration:none;font-size:11px">? Examples &amp; cols</a>
+        </div>
+        <textarea id="fSql" class="sql-box" rows="2" placeholder="e.g. max_batch_size >= 2 AND failed_tools > 0"></textarea>
+      </div>
+      <div id="sqlHelp" class="sql-help full">
+        <div>Quick queries:</div>
+        <div id="sqlPresets" class="sql-chips"></div>
+        <div>Columns on <code>sessions</code> (click to insert):</div>
+        <div id="sqlCols" class="sql-chips"></div>
+        <div style="margin-top:4px;font-size:10.5px">Subqueries also work on <code>session_tools</code> &amp; <code>session_models</code> (join on <code>s.session_id</code>).</div>
+      </div>
+      <div id="filterError" class="sql-err full"></div>
+      <div class="filter-actions full">
+        <button type="submit" class="primary">Apply Filters</button>
+        <button type="button" id="resetBtn">Reset</button>
+      </div>
+    </form>
+    <div class="list-bar">
+      <span id="matchCount">0 matching</span>
+      <span id="pageInfo"></span>
+    </div>
+    <div id="sessionList" class="session-list"></div>
+    <div class="pager">
+      <button id="prevBtn">← Prev</button>
+      <span id="pageNum" style="font-size:11px;color:var(--muted)">Page 1</span>
+      <button id="nextBtn">Next →</button>
+    </div>
+  </aside>
+  <div id="resizerSidebar" class="resizer-v" title="Drag to resize sidebar"></div>
+
+  <main class="main">
+    <!-- TIMELINE TAB -->
+    <section id="tab-timeline" class="view active">
+      <div id="convoHeader" class="convo-header">
+        <span style="color:var(--muted)">Select a conversation from the sidebar to inspect its timeline.</span>
+      </div>
+      <div class="toolbar">
+        <button id="modeBtn" title="Collapse long user-idle waits between turns so LLM and tool calls stay legible">Mode: Compressed Gaps</button>
+        <button id="zoomOutBtn" title="Zoom out (S / - / wheel)">−</button>
+        <span id="zoomLabel" class="zoom-pill" title="Wheel to zoom at cursor, drag to pan, double-click bar to focus">1.0×</span>
+        <button id="zoomInBtn" title="Zoom in (W / + / wheel)">+</button>
+        <button id="zoomFitBtn" title="Reset zoom (F / 0)">Fit</button>
+        <button id="convoJsonBtn" disabled>Raw JSON</button>
+        <div id="matchNav" class="match-nav" title="Step through matching events ([ / ] keys)">
+          <span id="matchCounter" class="mono">0/0</span>
+          <button type="button" id="matchPrevBtn" title="Previous match ([)">◀</button>
+          <button type="button" id="matchNextBtn" title="Next match (])">▶</button>
+          <button type="button" id="matchFocusBtn" title="Zoom & center current match">Focus</button>
+        </div>
+        <div class="legend" id="legendBar" title="Click to select all matching events, auto-jump to them, and view their JSON (multi-select supported)">
+          <button type="button" class="leg-chip" data-cat="user"><i class="dot" style="background:var(--user)"></i>User prompt <span class="cnt"></span></button>
+          <button type="button" class="leg-chip" data-cat="idle"><i class="dot" style="background:var(--idle)"></i>User idle/typing <span class="cnt"></span></button>
+          <button type="button" class="leg-chip" data-cat="llm_user"><i class="dot" style="background:var(--llm-user)"></i>LLM (user turn) <span class="cnt"></span></button>
+          <button type="button" class="leg-chip" data-cat="llm_agent"><i class="dot" style="background:var(--llm-agent)"></i>LLM (agent loop) <span class="cnt"></span></button>
+          <button type="button" class="leg-chip" data-cat="tool_ok"><i class="dot" style="background:var(--tool-ok)"></i>Tool OK <span class="cnt"></span></button>
+          <button type="button" class="leg-chip" data-cat="failed"><i class="dot" style="background:var(--err)"></i>Failed <span class="cnt"></span></button>
+          <button type="button" class="leg-chip" data-cat="cancelled"><i class="dot" style="background:var(--cancel)"></i>Cancelled <span class="cnt"></span></button>
+          <button type="button" id="legClearBtn" class="leg-chip" style="display:none">× Clear</button>
+        </div>
+      </div>
+      <div id="minimapWrap" class="minimap-wrap" title="Overview minimap: drag box to pan, drag outside to zoom into a range, click to jump"></div>
+      <div id="timelineWrap" class="timeline-wrap">
+        <div class="empty">No conversation selected.</div>
+      </div>
+      <div id="resizerInspector" class="resizer-h" title="Drag to resize inspector height"></div>
+      <div id="inspector" class="inspector">
+        <div id="inspLeft" class="card" style="flex:0 0 50%">
+          <div class="card-head">
+            <h3 id="inspectorTitle">Event Inspector</h3>
+            <div style="display:flex;gap:6px;align-items:center">
+              <button id="evFocusBtn" style="display:none" title="Zoom & center this event on the timeline">Focus</button>
+              <label id="evCompactMetaLbl" style="display:none;align-items:center;gap:4px;font-size:11px;color:var(--muted);cursor:pointer">
+                <input id="evCompactMeta" type="checkbox" checked> Collapse metadata
+              </label>
+              <button id="evJsonScopeBtn" style="display:none" title="Switch between single function call and enclosing tool batch">Scope: Tool Call</button>
+              <button id="evJsonCopyBtn" style="display:none">Copy JSON</button>
+              <button id="evJsonBtn" style="display:none">Show Raw JSON</button>
+            </div>
+          </div>
+          <div id="inspectorDetail" class="card-body" style="color:var(--muted)">Click any User, LLM, or Tool bar on the timeline to inspect timestamps, latency, tokens, prompt segments, and linked calls.</div>
+        </div>
+        <div id="resizerSplit" class="resizer-v" title="Drag to resize panels"></div>
+        <div id="inspRight" class="card" style="flex:1">
+          <div class="card-head">
+            <div style="display:flex;gap:4px;align-items:center">
+              <button id="rightSparkBtn" class="active">Token Chart</button>
+              <button id="rightJsonBtn">Convo JSON</button>
+            </div>
+            <div id="rightJsonControls" style="display:none;gap:6px;align-items:center">
+              <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);cursor:pointer">
+                <input id="inlineCompactMeta" type="checkbox" checked> Collapse metadata
+              </label>
+              <button id="inlineJsonCopyBtn">Copy</button>
+              <button id="inlineJsonExpandBtn" title="Open full-screen modal">Expand</button>
+            </div>
+          </div>
+          <div id="sparklineWrap" class="card-body" style="color:var(--muted)">Select a conversation to see context growth.</div>
+          <div id="inlineJsonWrap" class="card-body" style="display:none"><pre id="inlineJsonPre" class="json-pre">Select a conversation to view raw JSON.</pre></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- METRICS TAB -->
+    <section id="tab-metrics" class="view">
+      <div class="metrics-body">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <div>
+            <strong>On-Demand Metrics</strong>
+            <span id="metricsScopeNote" class="pill" style="margin-left:8px">0 filtered sessions</span>
+          </div>
+          <span style="font-size:11px;color:var(--muted)">Runs on demand over your active sidebar filters (or selected convo). Add new metrics in <code>METRICS</code> inside <code>trace_viewer.py</code>.</span>
+        </div>
+        <div id="metricGrid" class="metric-grid"></div>
+        <div id="metricOutput"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="tooltip" class="tooltip"></div>
+
+<div id="jsonModal" class="modal-bg">
+  <div class="modal">
+    <div class="modal-head">
+      <strong id="jsonModalTitle">Raw Conversation JSON</strong>
+      <span id="jsonModalMeta" class="pill"></span>
+      <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);margin-left:auto;cursor:pointer">
+        <input id="jsonCompactMeta" type="checkbox"> Collapse message_metadata
+      </label>
+      <button id="jsonCopyBtn">Copy</button>
+      <button id="jsonDownloadBtn">Download .json</button>
+      <button id="jsonCloseBtn">Close</button>
+    </div>
+    <div class="modal-body">
+      <pre id="jsonModalPre" class="json-pre"></pre>
+    </div>
+  </div>
+</div>
+
+<script>
+const state = {
+  meta: null,
+  limit: 50,
+  offset: 0,
+  total: 0,
+  sessions: [],
+  selectedId: null,
+  session: null,
+  rawSession: null,
+  compressed: true,
+  viewStart: 0,
+  viewEnd: 1,
+  timeModel: null,
+  packed: null,
+  selectedEvent: null,
+  selectedCategories: new Set(),
+  matchIdx: 0,
+  timelineEvents: [],
+  showEventJson: false,
+  toolJsonBatch: false,
+  rightPane: "spark",
+  activeMetric: null,
+};
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+
+function fmtDur(ms) {
+  if (ms == null || isNaN(ms)) return "-";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)}s`;
+  const m = Math.floor(ms / 60000);
+  const s = Math.round((ms % 60000) / 1000);
+  return `${m}m ${s}s`;
+}
+function fmtTok(n) {
+  if (n == null) return "-";
+  if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
+  return String(n);
+}
+
+function currentFilterParams() {
+  const p = new URLSearchParams();
+  const map = {
+    search: $("fSearch").value.trim(),
+    date: $("fDate").value,
+    model: $("fModel").value,
+    tool: $("fTool").value,
+    min_turns: $("fMinTurns").value,
+    max_turns: $("fMaxTurns").value,
+    min_tools: $("fMinTools").value,
+    min_wall_s: $("fMinWall").value,
+    sort: $("fSort").value,
+    order: $("fOrder").value,
+    sql: $("fSql").value.trim(),
+  };
+  for (const [k, v] of Object.entries(map)) if (v !== "") p.set(k, v);
+  if ($("fErrors").checked) p.set("has_errors", "1");
+  if ($("fCompaction").checked) p.set("has_compaction", "1");
+  return p;
+}
+
+async function fetchJson(url) {
+  const r = await fetch(url);
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+  return data;
+}
+
+const SQL_PRESETS = [
+  ["Tool batch ≥ 2", "max_batch_size >= 2"],
+  ["3+ parallel batches", "parallel_batches >= 3"],
+  ["Deep loop (10+ LLM/turn)", "max_turn_llm >= 10"],
+  ["Slow tool (>10s)", "max_tool_ms >= 10000"],
+  ["Multi-model", "distinct_models >= 2"],
+  ["Low cache (<50%)", "prompt_tokens > 0 AND cache_pct < 50"],
+  ["User cancelled", "cancelled_llm > 0"],
+  ["Failed build", "EXISTS (SELECT 1 FROM session_tools st WHERE st.session_id = s.session_id AND st.name = 'run_build' AND st.failed > 0)"],
+];
+
+function renderSqlHelp() {
+  $("sqlPresets").innerHTML = SQL_PRESETS.map(([lbl, q]) =>
+    `<button type="button" class="sql-chip" data-sql="${esc(q)}" title="${esc(q)}">${esc(lbl)}</button>`
+  ).join("");
+  $("sqlPresets").querySelectorAll(".sql-chip").forEach((b) => {
+    b.onclick = () => {
+      $("fSql").value = b.dataset.sql;
+      loadSessions(0);
+      if (state.activeMetric && state.activeMetric !== "session_deep") runMetric(state.activeMetric);
+    };
+  });
+  const cols = state.meta.query_schema?.sessions || [];
+  $("sqlCols").innerHTML = cols.map((c) =>
+    `<button type="button" class="sql-chip mono" data-col="${esc(c)}">${esc(c)}</button>`
+  ).join("");
+  $("sqlCols").querySelectorAll(".sql-chip").forEach((b) => {
+    b.onclick = () => {
+      const box = $("fSql");
+      const pos = box.selectionStart ?? box.value.length;
+      const sep = pos > 0 && !/\s$/.test(box.value.slice(0, pos)) ? " " : "";
+      box.value = box.value.slice(0, pos) + sep + b.dataset.col + box.value.slice(box.selectionEnd ?? pos);
+      box.focus();
+    };
+  });
+}
+
+async function init() {
+  state.meta = await fetchJson("/api/meta");
+  $("totalBadge").textContent = `${state.meta.total_sessions.toLocaleString()} sessions indexed`;
+  for (const d of state.meta.dates) $("fDate").insertAdjacentHTML("beforeend", `<option value="${esc(d)}">${esc(d)}</option>`);
+  for (const m of state.meta.models) $("fModel").insertAdjacentHTML("beforeend", `<option value="${esc(m)}">${esc(m)}</option>`);
+  for (const t of state.meta.tools) $("fTool").insertAdjacentHTML("beforeend", `<option value="${esc(t)}">${esc(t)}</option>`);
+  renderSqlHelp();
+  renderMetricButtons();
+  await loadSessions(0);
+}
+
+async function loadSessions(offset = 0) {
+  state.offset = offset;
+  const errEl = $("filterError");
+  errEl.style.display = "none";
+  const p = currentFilterParams();
+  p.set("limit", state.limit);
+  p.set("offset", state.offset);
+  let data;
+  try {
+    data = await fetchJson(`/api/sessions?${p}`);
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.style.display = "block";
+    return;
+  }
+  state.total = data.total;
+  state.sessions = data.sessions;
+  $("matchCount").textContent = `${data.total.toLocaleString()} matching`;
+  $("metricsScopeNote").textContent = `${data.total.toLocaleString()} filtered sessions`;
+  const page = Math.floor(state.offset / state.limit) + 1;
+  const pages = Math.max(1, Math.ceil(state.total / state.limit));
+  $("pageNum").textContent = `Page ${page} / ${pages}`;
+  $("prevBtn").disabled = state.offset === 0;
+  $("nextBtn").disabled = state.offset + state.limit >= state.total;
+
+  const list = $("sessionList");
+  if (!data.sessions.length) {
+    list.innerHTML = `<div class="empty">No matching conversations.</div>`;
+    return;
+  }
+  list.innerHTML = data.sessions.map((s) => {
+    const errs = s.failed_llm + s.failed_tools;
+    return `
+      <div class="sess-item ${s.session_id === state.selectedId ? "active" : ""}" data-sid="${esc(s.session_id)}">
+        <div class="sess-top">
+          <span class="sess-id mono">${esc(s.session_id.slice(0, 12))}</span>
+          <span class="mono" style="font-size:11px;color:var(--accent)">${fmtDur(s.wall_ms)}</span>
+        </div>
+        <div class="sess-sub">
+          <span>${s.turns}T · ${s.llm_calls} LLM · ${s.tool_calls} tools</span>
+          <span>cache ${s.cache_pct}%</span>
+          ${s.max_batch_size >= 2 ? `<span class="pill">batch×${s.max_batch_size}</span>` : ""}
+          ${errs ? `<span class="pill err">${errs} err</span>` : ""}
+          ${s.has_compaction ? `<span class="pill warn">compact</span>` : ""}
+        </div>
+      </div>`;
+  }).join("");
+  list.querySelectorAll(".sess-item").forEach((el) => {
+    el.onclick = () => selectSession(el.dataset.sid);
+  });
+  if (!state.selectedId && data.sessions.length) {
+    selectSession(data.sessions[0].session_id);
+  }
+}
+
+async function selectSession(sid) {
+  state.selectedId = sid;
+  state.selectedEvent = null;
+  state.rawSession = null;
+  state.timelineEvents = [];
+  state.packed = null;
+  state.timeModel = null;
+  state.viewStart = 0;
+  state.viewEnd = 1;
+  state.matchIdx = 0;
+  $("convoJsonBtn").disabled = true;
+  $("evFocusBtn").style.display = "none";
+  $("evJsonBtn").style.display = "none";
+  $("evJsonCopyBtn").style.display = "none";
+  $("evJsonScopeBtn").style.display = "none";
+  $("evCompactMetaLbl").style.display = "none";
+  $("matchNav").style.display = "none";
+  $("inspectorTitle").textContent = "Event Inspector";
+  document.querySelectorAll(".sess-item").forEach((el) => el.classList.toggle("active", el.dataset.sid === sid));
+  $("timelineWrap").innerHTML = `<div class="empty">Loading trace…</div>`;
+  $("minimapWrap").innerHTML = "";
+  state.session = await fetchJson(`/api/session/${encodeURIComponent(sid)}`);
+  $("convoJsonBtn").disabled = false;
+  prepareTimelineData(state.session);
+  renderHeader();
+  renderMinimap();
+  renderTimeline();
+  renderSparkline();
+  if (state.selectedCategories.size > 0) {
+    await applyCategorySelection(true);
+  } else {
+    $("inspectorDetail").innerHTML = `<span style="color:var(--muted)">Click any User, LLM, or Tool bar (or a legend chip above) to inspect details and JSON.</span>`;
+    if (state.rightPane === "json") renderInlineConvoJson();
+  }
+  if (state.activeMetric === "session_deep") runMetric("session_deep");
+}
+
+function eventCategory(ev) {
+  if (ev._type === "user") return "user";
+  if (ev._type === "idle") return "idle";
+  if (ev._type === "llm") {
+    if (ev.result === "Failure" || ev.result === "UserFault") return "failed";
+    if (ev.result === "UserCancel") return "cancelled";
+    return ev.initiator_type === "user" ? "llm_user" : "llm_agent";
+  }
+  if (ev._type === "tool") {
+    if (ev.status === 2) return "failed";
+    if (ev.status === 1) return "tool_ok";
+    return "cancelled";
+  }
+  return "";
+}
+
+async function getRawSession() {
+  if (!state.selectedId) return null;
+  if (!state.rawSession || state.rawSession.session_id !== state.selectedId) {
+    state.rawSession = await fetchJson(`/api/session/${encodeURIComponent(state.selectedId)}/raw`);
+  }
+  return state.rawSession;
+}
+
+function formatJson(obj, collapseMeta = false) {
+  return JSON.stringify(
+    obj,
+    (k, v) => (collapseMeta && k === "message_metadata" && Array.isArray(v) ? `[${v.length} segments collapsed]` : v),
+    2
+  );
+}
+
+// Serialize JSON to escaped HTML, wrapping any target object reference in <mark class="json-hl">.
+function renderJsonHtml(root, targets, collapseMeta = false) {
+  const out = [];
+  function walk(val, depth) {
+    const isTarget = targets != null && val != null && typeof val === "object" && targets.has(val);
+    if (isTarget) out.push(`<mark class="json-hl">`);
+    if (val === null || typeof val !== "object") {
+      out.push(esc(JSON.stringify(val)));
+    } else if (Array.isArray(val)) {
+      if (!val.length) {
+        out.push("[]");
+      } else {
+        const pad = "  ".repeat(depth + 1);
+        out.push("[\n");
+        for (let i = 0; i < val.length; i++) {
+          out.push(pad);
+          walk(val[i], depth + 1);
+          out.push(i < val.length - 1 ? ",\n" : "\n");
+        }
+        out.push("  ".repeat(depth) + "]");
+      }
+    } else {
+      const keys = Object.keys(val);
+      if (!keys.length) {
+        out.push("{}");
+      } else {
+        const pad = "  ".repeat(depth + 1);
+        out.push("{\n");
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i];
+          const v = val[k];
+          out.push(pad + esc(JSON.stringify(k)) + ": ");
+          if (collapseMeta && k === "message_metadata" && Array.isArray(v)) {
+            out.push(esc(JSON.stringify(`[${v.length} segments collapsed]`)));
+          } else {
+            walk(v, depth + 1);
+          }
+          out.push(i < keys.length - 1 ? ",\n" : "\n");
+        }
+        out.push("  ".repeat(depth) + "}");
+      }
+    }
+    if (isTarget) out.push("</mark>");
+  }
+  walk(root, 0);
+  return out.join("");
+}
+
+function getSelectedCategoryEvents() {
+  if (!state.selectedCategories.size) return [];
+  return state.timelineEvents
+    .filter((ev) => state.selectedCategories.has(eventCategory(ev)))
+    .sort((a, b) => (a.start_ms ?? 0) - (b.start_ms ?? 0));
+}
+
+function getHighlightTargets(raw) {
+  if (!raw) return null;
+  const set = new Set();
+  if (state.selectedCategories.size > 0) {
+    for (const ev of getSelectedCategoryEvents()) {
+      const seg = ev._type === "idle" ? (raw.turns?.[ev.before_turn] ?? null) : extractRawSegment(raw, ev);
+      if (seg) set.add(seg);
+    }
+    return set.size ? set : null;
+  }
+  if (state.selectedEvent) {
+    const seg = state.selectedEvent._type === "idle"
+      ? (raw.turns?.[state.selectedEvent.before_turn] ?? null)
+      : extractRawSegment(raw, state.selectedEvent);
+    if (seg) set.add(seg);
+  }
+  return set.size ? set : null;
+}
+
+function scrollHighlightIntoView(container) {
+  const mark = container.querySelector("mark.json-hl");
+  if (mark) mark.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+async function renderInlineConvoJson() {
+  const pre = $("inlineJsonPre");
+  if (!state.selectedId) { pre.textContent = "Select a conversation to view raw JSON."; return; }
+  if (!state.rawSession || state.rawSession.session_id !== state.selectedId) {
+    pre.textContent = "Loading raw JSON…";
+  }
+  const raw = await getRawSession();
+  if (!raw) return;
+  const targets = getHighlightTargets(raw);
+  pre.innerHTML = renderJsonHtml(raw, targets, $("inlineCompactMeta").checked);
+  scrollHighlightIntoView(pre);
+}
+
+function updateLegendCounts() {
+  const counts = {};
+  for (const ev of state.timelineEvents) {
+    const c = eventCategory(ev);
+    counts[c] = (counts[c] || 0) + 1;
+  }
+  document.querySelectorAll("#legendBar .leg-chip[data-cat]").forEach((btn) => {
+    const n = counts[btn.dataset.cat] || 0;
+    btn.querySelector(".cnt").textContent = state.session ? `(${n})` : "";
+    btn.classList.toggle("zero", !!state.session && n === 0);
+    btn.classList.toggle("active", state.selectedCategories.has(btn.dataset.cat));
+  });
+  $("legClearBtn").style.display = state.selectedCategories.size > 0 ? "inline-flex" : "none";
+}
+
+function applyTimelineCategoryHighlight() {
+  const wrap = $("timelineWrap");
+  const active = state.selectedCategories.size > 0;
+  const matched = active ? getSelectedCategoryEvents() : [];
+  const activeEv = matched[state.matchIdx] || null;
+  wrap.querySelectorAll(".ev-rect").forEach((rect) => {
+    rect.classList.remove("linked", "active-match");
+    if (!active) {
+      rect.classList.remove("selected", "dimmed");
+      if (state.selectedEvent && rect.dataset.eid === state.selectedEvent._id) {
+        rect.classList.add("selected");
+        const linkId = state.selectedEvent.message_id || state.selectedEvent.request_id;
+        if (linkId) {
+          wrap.querySelectorAll(`.ev-rect[data-mid="${CSS.escape(linkId)}"], .ev-rect[data-rid="${CSS.escape(linkId)}"]`)
+            .forEach((r) => { if (r !== rect) r.classList.add("linked"); });
+        }
+      }
+      return;
+    }
+    const match = state.selectedCategories.has(rect.dataset.cat);
+    rect.classList.toggle("selected", match);
+    rect.classList.toggle("dimmed", !match);
+    if (activeEv && rect.dataset.eid === activeEv._id) rect.classList.add("active-match");
+  });
+}
+
+function updateMatchNav(matched) {
+  const nav = $("matchNav");
+  if (!state.selectedCategories.size || !matched.length) {
+    nav.style.display = "none";
+    return;
+  }
+  if (state.matchIdx >= matched.length) state.matchIdx = 0;
+  if (state.matchIdx < 0) state.matchIdx = matched.length - 1;
+  nav.style.display = "inline-flex";
+  $("matchCounter").textContent = `${state.matchIdx + 1} / ${matched.length}`;
+}
+
+function stepMatch(delta) {
+  const matched = getSelectedCategoryEvents();
+  if (!matched.length) return;
+  state.matchIdx = (state.matchIdx + delta + matched.length) % matched.length;
+  updateMatchNav(matched);
+  focusEvent(matched[state.matchIdx]);
+  renderMinimap();
+}
+
+async function applyCategorySelection(autoFocus = false) {
+  updateLegendCounts();
+  const matched = getSelectedCategoryEvents();
+  if (autoFocus) state.matchIdx = 0;
+  updateMatchNav(matched);
+  if (autoFocus && matched.length) {
+    focusEvent(matched[state.matchIdx]);
+  } else {
+    applyTimelineCategoryHighlight();
+  }
+  renderMinimap();
+
+  const el = $("inspectorDetail");
+  if (!state.selectedCategories.size) {
+    $("inspectorTitle").textContent = "Event Inspector";
+    $("evFocusBtn").style.display = "none";
+    $("evJsonBtn").style.display = "none";
+    $("evJsonCopyBtn").style.display = "none";
+    $("evJsonScopeBtn").style.display = "none";
+    $("evCompactMetaLbl").style.display = "none";
+    el.innerHTML = `<span style="color:var(--muted)">Click any User, LLM, or Tool bar (or a legend chip above) to inspect details and JSON.</span>`;
+    if (state.rightPane === "json") renderInlineConvoJson();
+    return;
+  }
+
+  const hasTools = matched.some((ev) => ev._type === "tool");
+  $("inspectorTitle").textContent = `Selected JSON (${matched.length} match${matched.length === 1 ? "" : "es"})`;
+  $("evFocusBtn").style.display = "none";
+  $("evJsonBtn").style.display = "none";
+  $("evJsonScopeBtn").style.display = hasTools ? "inline-block" : "none";
+  $("evJsonScopeBtn").textContent = state.toolJsonBatch ? "Scope: Tool Batch" : "Scope: Tool Call";
+  $("evCompactMetaLbl").style.display = matched.length ? "inline-flex" : "none";
+  $("evJsonCopyBtn").style.display = matched.length ? "inline-block" : "none";
+
+  if (!matched.length) {
+    el.innerHTML = `<span style="color:var(--muted)">No events in this conversation match the selected legend filter(s).</span>`;
+    if (state.rightPane === "json") renderInlineConvoJson();
+    return;
+  }
+
+  el.innerHTML = `<span style="color:var(--muted)">Loading raw JSON…</span>`;
+  const raw = await getRawSession();
+  if (!raw || !state.selectedCategories.size) return;
+
+  // Deduplicate exact object references (e.g. User prompt + LLM user turn, or parallel calls in Tool Batch scope).
+  const seen = new Set();
+  const items = [];
+  for (const ev of matched) {
+    const seg = extractRawSegment(raw, ev);
+    if (!seg || (typeof seg === "object" && seen.has(seg))) continue;
+    if (typeof seg === "object") seen.add(seg);
+    items.push(seg);
+  }
+  const text = formatJson(items, $("evCompactMeta").checked);
+  el.innerHTML = `<pre class="json-pre">${esc(text)}</pre>`;
+  $("evJsonCopyBtn").onclick = () => copyText(text, $("evJsonCopyBtn"));
+  if (state.rightPane === "json") renderInlineConvoJson();
+}
+
+function extractRawSegment(raw, ev) {
+  if (!raw || !ev) return null;
+  const turn = raw.turns?.[ev.turn_idx];
+  if (ev._type === "llm") return turn?.llm_calls?.[ev.idx] ?? null;
+  if (ev._type === "tool") {
+    const batch = turn?.tool_batches?.[ev.batch.idx];
+    return state.toolJsonBatch ? batch : (batch?.function_calls?.[ev.fc_idx] ?? batch);
+  }
+  if (ev._type === "user") return turn?.llm_calls?.[ev.llm_idx] ?? turn ?? null;
+  if (ev._type === "idle") {
+    return {
+      derived_gap: "inter-turn user idle",
+      before_turn: ev.before_turn,
+      start_ms: ev.start_ms,
+      end_ms: ev.end_ms,
+      duration_ms: ev.duration_ms,
+    };
+  }
+  return null;
+}
+
+function renderHeader() {
+  const s = state.session;
+  let llmCnt = 0, toolCnt = 0, failCnt = 0, pTok = 0, cTok = 0, caTok = 0;
+  const models = new Set();
+  for (const t of s.turns) {
+    for (const c of t.llm_calls) {
+      llmCnt++; models.add(c.model);
+      if (c.result !== "Success") failCnt++;
+      pTok += c.tokens?.prompt || 0; cTok += c.tokens?.completion || 0; caTok += c.tokens?.cached || 0;
+    }
+    for (const b of t.tool_batches) {
+      for (const fc of b.function_calls) { toolCnt++; if (fc.status === 2) failCnt++; }
+    }
+  }
+  const idleMs = s.user_gaps.reduce((a, g) => a + g.duration_ms, 0);
+  const cachePct = pTok > 0 ? `${(caTok * 100 / pTok).toFixed(1)}%` : "-";
+  $("convoHeader").innerHTML = `
+    <div class="stat"><span class="k">Session</span><span class="v mono">${esc(s.session_id)}</span></div>
+    <div class="stat"><span class="k">Date</span><span class="v">${esc(s.date)}</span></div>
+    <div class="stat"><span class="k">Wall Clock</span><span class="v">${fmtDur(s.wall_ms)}</span></div>
+    <div class="stat"><span class="k">User Idle</span><span class="v" style="color:var(--idle)">${fmtDur(idleMs)}</span></div>
+    <div class="stat"><span class="k">Turns / LLM / Tools</span><span class="v">${s.turns.length} / ${llmCnt} / ${toolCnt}</span></div>
+    <div class="stat"><span class="k">Prompt / Comp / Cache</span><span class="v">${fmtTok(pTok)} / ${fmtTok(cTok)} / ${cachePct}</span></div>
+    <div class="stat"><span class="k">Models</span><span class="v">${esc([...models].join(", ") || "-")}</span></div>
+    <div class="stat"><span class="k">Errors</span><span class="v" style="color:${failCnt ? "var(--err)" : "var(--tool-ok)"}">${failCnt}</span></div>
+  `;
+}
+
+const TL_LEFT = 90;
+const TL_RIGHT = 18;
+const MIN_SPAN = 1 / 5000;
+
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+// Piecewise-linear time model mapping epoch ms <-> normalized visual coordinate u in [0, 1].
+function buildTimeModel(sess) {
+  const s0 = sess.start_ms ?? 0;
+  const s1 = sess.end_ms ?? (s0 + 1000);
+  const totalMs = Math.max(100, s1 - s0);
+  const rawSegs = [];
+
+  if (!state.compressed || !sess.user_gaps.length) {
+    rawSegs.push({ ms0: s0, ms1: s1, vLen: totalMs });
+  } else {
+    const GAP_THRESHOLD = 4000;
+    const activeMs = Math.max(1000, totalMs - sess.user_gaps.reduce((a, g) => a + Math.max(0, g.duration_ms - GAP_THRESHOLD), 0));
+    const gapVisualMs = Math.min(Math.max(activeMs * 0.08, 2000), 12000);
+    const gaps = [...sess.user_gaps]
+      .filter((g) => g.duration_ms > GAP_THRESHOLD && g.duration_ms > gapVisualMs)
+      .sort((a, b) => a.start_ms - b.start_ms);
+
+    let cursor = s0;
+    for (const g of gaps) {
+      const gs = clamp(g.start_ms, cursor, s1);
+      const ge = clamp(g.end_ms, gs, s1);
+      if (gs > cursor) rawSegs.push({ ms0: cursor, ms1: gs, vLen: gs - cursor });
+      if (ge > gs) rawSegs.push({ ms0: gs, ms1: ge, vLen: gapVisualMs });
+      cursor = ge;
+    }
+    if (s1 > cursor || !rawSegs.length) rawSegs.push({ ms0: cursor, ms1: Math.max(cursor + 1, s1), vLen: Math.max(1, s1 - cursor) });
+  }
+
+  const totalV = rawSegs.reduce((a, seg) => a + seg.vLen, 0) || 1;
+  let u = 0;
+  const segs = rawSegs.map((seg) => {
+    const u0 = u;
+    u += seg.vLen / totalV;
+    return { ms0: seg.ms0, ms1: seg.ms1, u0, u1: u };
+  });
+  segs[segs.length - 1].u1 = 1;
+
+  function toU(ms) {
+    if (ms <= s0) return 0;
+    if (ms >= s1) return 1;
+    for (const seg of segs) {
+      if (ms <= seg.ms1) {
+        const frac = seg.ms1 > seg.ms0 ? (ms - seg.ms0) / (seg.ms1 - seg.ms0) : 0;
+        return seg.u0 + frac * (seg.u1 - seg.u0);
+      }
+    }
+    return 1;
+  }
+
+  function uToMs(uv) {
+    if (uv <= 0) return s0;
+    if (uv >= 1) return s1;
+    for (const seg of segs) {
+      if (uv <= seg.u1) {
+        const frac = seg.u1 > seg.u0 ? (uv - seg.u0) / (seg.u1 - seg.u0) : 0;
+        return seg.ms0 + frac * (seg.ms1 - seg.ms0);
+      }
+    }
+    return s1;
+  }
+
+  return { s0, s1, totalMs, toU, uToMs };
+}
+
+function packLanes(items) {
+  // Greedy interval packing so overlapping LLM calls or parallel tool calls stack into sub-rows.
+  const sorted = [...items].sort((a, b) => a.start_ms - b.start_ms || b.duration_ms - a.duration_ms);
+  const laneEnds = [];
+  for (const it of sorted) {
+    let placed = -1;
+    for (let i = 0; i < laneEnds.length; i++) {
+      if (laneEnds[i] <= it.start_ms) { placed = i; break; }
+    }
+    if (placed === -1) { placed = laneEnds.length; laneEnds.push(it.end_ms); }
+    else laneEnds[placed] = it.end_ms;
+    it._lane = placed;
+  }
+  return Math.max(1, laneEnds.length);
+}
+
+function assignVisualCoords() {
+  const tm = state.timeModel;
+  const pk = state.packed;
+  if (!tm || !pk) return;
+  for (const ev of pk.allEvents) {
+    ev._u1 = tm.toU(ev.start_ms);
+    ev._u2 = tm.toU(ev.end_ms ?? ev.start_ms);
+  }
+  for (const bb of pk.batchBoxes) {
+    bb._u1 = tm.toU(bb.start_ms);
+    bb._u2 = tm.toU(bb.end_ms ?? bb.start_ms);
+  }
+  for (const t of state.session.turns) {
+    if (t.start_ms != null && t.end_ms != null) {
+      t._u1 = tm.toU(t.start_ms);
+      t._u2 = tm.toU(t.end_ms);
+    }
+  }
+}
+
+function prepareTimelineData(sess) {
+  if (!sess || sess.start_ms == null) {
+    state.packed = null;
+    state.timeModel = null;
+    state.timelineEvents = [];
+    updateLegendCounts();
+    return;
+  }
+  const llmEvents = [], toolEvents = [], userMarkers = [], batchBoxes = [], idleEvents = [];
+  let eid = 0;
+  const eventById = new Map();
+  const reg = (ev) => {
+    ev._id = `ev_${eid++}`;
+    ev._cat = eventCategory(ev);
+    eventById.set(ev._id, ev);
+    return ev;
+  };
+
+  for (const g of sess.user_gaps) {
+    idleEvents.push(reg({ _type: "idle", ...g }));
+  }
+  for (const t of sess.turns) {
+    for (const c of t.llm_calls) {
+      if (c.start_ms == null) continue;
+      llmEvents.push(reg({ ...c, _type: "llm", turn_idx: t.turn_idx, end_ms: c.end_ms ?? c.start_ms }));
+      if (c.initiator_type === "user") {
+        userMarkers.push(reg({
+          _type: "user", turn_idx: t.turn_idx, llm_idx: c.idx, start_ms: c.start_ms, end_ms: c.start_ms,
+          duration_ms: 0, user_msg_tokens: t.user_msg_tokens, message_id: c.message_id,
+          timestamp: c.timestamp, model: c.model,
+        }));
+      }
+    }
+    for (const b of t.tool_batches) {
+      if (b.start_ms == null) continue;
+      const bStart = b.start_ms, bEnd = b.end_ms ?? bStart;
+      const children = b.function_calls.map((fc, i) => reg({
+        _type: "tool", turn_idx: t.turn_idx, batch: b, fc_idx: i,
+        name: fc.name, status: fc.status, duration_ms: fc.duration_ms,
+        start_ms: bStart,
+        end_ms: bEnd > bStart ? Math.min(bEnd, bStart + Math.max(fc.duration_ms, 1)) : bStart + Math.max(fc.duration_ms, 1),
+        request_id: b.request_id, timestamp: b.timestamp,
+      }));
+      toolEvents.push(...children);
+      batchBoxes.push({ batch: b, children, start_ms: bStart, end_ms: bEnd });
+    }
+  }
+
+  const llmLanes = packLanes(llmEvents);
+  const toolLanes = packLanes(toolEvents);
+  const allEvents = [...idleEvents, ...userMarkers, ...llmEvents, ...toolEvents];
+  state.packed = { llmEvents, toolEvents, userMarkers, batchBoxes, idleEvents, allEvents, eventById, llmLanes, toolLanes };
+  state.timelineEvents = allEvents;
+  state.timeModel = buildTimeModel(sess);
+  assignVisualCoords();
+  updateLegendCounts();
+}
+
+function setViewport(v0, v1) {
+  let span = clamp(v1 - v0, MIN_SPAN, 1);
+  let s = clamp(v0, 0, 1 - span);
+  state.viewStart = s;
+  state.viewEnd = s + span;
+  const zoomFactor = 1 / span;
+  $("zoomLabel").textContent = zoomFactor < 10 ? `${zoomFactor.toFixed(1)}×` : `${Math.round(zoomFactor)}×`;
+  renderTimeline();
+  updateMinimapViewport();
+}
+
+function zoomAround(uCenter, factor) {
+  const span = state.viewEnd - state.viewStart;
+  const nextSpan = clamp(span * factor, MIN_SPAN, 1);
+  const frac = span > 0 ? (uCenter - state.viewStart) / span : 0.5;
+  setViewport(uCenter - frac * nextSpan, uCenter + (1 - frac) * nextSpan);
+}
+
+function focusRange(u1, u2, padRatio = 0.14) {
+  const rawSpan = Math.max(u2 - u1, MIN_SPAN * 2);
+  const pad = rawSpan * padRatio;
+  setViewport(u1 - pad, u2 + pad);
+}
+
+function focusEvent(ev) {
+  if (!ev || !state.timeModel) return;
+  const u1 = ev._u1 ?? state.timeModel.toU(ev.start_ms);
+  const u2 = ev._u2 ?? state.timeModel.toU(ev.end_ms ?? ev.start_ms);
+  const evSpan = Math.max(0, u2 - u1);
+  // Frame the event at ~18% of the viewport width so even 10ms tool calls become immediately legible.
+  const targetSpan = evSpan > 0
+    ? clamp(Math.max(evSpan * 5.5, MIN_SPAN * 4), MIN_SPAN, 1)
+    : clamp(0.04, MIN_SPAN, 1);
+  const mid = (u1 + u2) / 2;
+  setViewport(mid - targetSpan / 2, mid + targetSpan / 2);
+}
+
+function fmtRulerTime(ms, spanMs) {
+  if (spanMs < 5000) return `+${(ms / 1000).toFixed(3)}s`;
+  if (spanMs < 60000) return `+${(ms / 1000).toFixed(1)}s`;
+  return `+${fmtDur(ms)}`;
+}
+
+function renderMinimap() {
+  const wrap = $("minimapWrap");
+  const pk = state.packed;
+  if (!pk || !state.session) { wrap.innerHTML = ""; return; }
+  const W = Math.max(wrap.clientWidth, 400);
+  const H = 38;
+  const innerW = Math.max(100, W - TL_LEFT - TL_RIGHT);
+  const toX = (u) => TL_LEFT + u * innerW;
+
+  let svg = `<svg width="${W}" height="${H}" style="display:block">`;
+  svg += `<rect x="0" y="0" width="${TL_LEFT}" height="${H}" fill="#0e1118"/>`;
+  svg += `<text x="10" y="23" fill="var(--muted)" font-size="10" font-weight="600">OVERVIEW</text>`;
+  svg += `<line x1="${TL_LEFT}" y1="0" x2="${TL_LEFT}" y2="${H}" stroke="var(--border)"/>`;
+
+  for (const t of state.session.turns) {
+    if (t._u1 == null) continue;
+    const x1 = toX(t._u1), x2 = toX(t._u2);
+    svg += `<rect x="${x1}" y="2" width="${Math.max(1, x2 - x1)}" height="${H - 4}" fill="${t.turn_idx % 2 === 0 ? "rgba(255,255,255,0.03)" : "rgba(91,156,246,0.05)"}"/>`;
+  }
+  for (const c of pk.llmEvents) {
+    const x1 = toX(c._u1), w = Math.max(1.5, toX(c._u2) - x1);
+    const fill = c._cat === "failed" ? "var(--err)" : c._cat === "cancelled" ? "var(--cancel)" : "var(--llm-user)";
+    svg += `<rect x="${x1}" y="9" width="${w}" height="6" fill="${fill}" opacity="0.8"/>`;
+  }
+  for (const tc of pk.toolEvents) {
+    const x1 = toX(tc._u1), w = Math.max(1.5, toX(tc._u2) - x1);
+    const fill = tc._cat === "failed" ? "var(--err)" : tc._cat === "tool_ok" ? "var(--tool-ok)" : "var(--gray)";
+    svg += `<rect x="${x1}" y="20" width="${w}" height="6" fill="${fill}" opacity="0.85"/>`;
+  }
+  // High-contrast vertical pins for errors and currently matched/selected events so they pop out instantly.
+  for (const ev of pk.allEvents) {
+    if (ev._cat === "failed") {
+      const x = toX((ev._u1 + ev._u2) / 2);
+      svg += `<line x1="${x}" y1="2" x2="${x}" y2="${H - 2}" stroke="#ef4444" stroke-width="1.6" opacity="0.9"/>`;
+    }
+  }
+  const matched = state.selectedCategories.size ? getSelectedCategoryEvents() : (state.selectedEvent ? [state.selectedEvent] : []);
+  for (const ev of matched) {
+    const x = toX((ev._u1 + ev._u2) / 2);
+    svg += `<line x1="${x}" y1="1" x2="${x}" y2="${H - 1}" stroke="#facc15" stroke-width="2"/>`;
+  }
+
+  // Viewport lens overlay (updated dynamically without re-rendering minimap bars).
+  svg += `<rect id="mmShadeL" x="${TL_LEFT}" y="0" width="0" height="${H}" fill="rgba(0,0,0,0.52)" pointer-events="none"/>`;
+  svg += `<rect id="mmShadeR" x="${TL_LEFT}" y="0" width="0" height="${H}" fill="rgba(0,0,0,0.52)" pointer-events="none"/>`;
+  svg += `<rect id="mmView" x="${TL_LEFT}" y="1" width="${innerW}" height="${H - 2}" fill="rgba(91,156,246,0.14)" stroke="var(--accent)" stroke-width="1.5" rx="2" pointer-events="none"/>`;
+  svg += `<rect id="mmBrush" x="0" y="0" width="0" height="${H}" fill="rgba(250,204,21,0.18)" stroke="#facc15" stroke-width="1" style="display:none" pointer-events="none"/>`;
+  svg += `</svg>`;
+  wrap.innerHTML = svg;
+  updateMinimapViewport();
+}
+
+function updateMinimapViewport() {
+  const wrap = $("minimapWrap");
+  const viewRect = $("mmView");
+  if (!viewRect) return;
+  const W = Math.max(wrap.clientWidth, 400);
+  const innerW = Math.max(100, W - TL_LEFT - TL_RIGHT);
+  const x1 = TL_LEFT + state.viewStart * innerW;
+  const x2 = TL_LEFT + state.viewEnd * innerW;
+  const w = Math.max(6, x2 - x1);
+  viewRect.setAttribute("x", x1);
+  viewRect.setAttribute("width", w);
+  $("mmShadeL").setAttribute("width", Math.max(0, x1 - TL_LEFT));
+  $("mmShadeR").setAttribute("x", x1 + w);
+  $("mmShadeR").setAttribute("width", Math.max(0, TL_LEFT + innerW - (x1 + w)));
+}
+
+function renderTimeline() {
+  const s = state.session;
+  const pk = state.packed;
+  const tm = state.timeModel;
+  const wrap = $("timelineWrap");
+  if (!s || !pk || !tm) {
+    wrap.innerHTML = `<div class="empty">This trace has no timestamped events.</div>`;
+    return;
+  }
+
+  const W = Math.max(wrap.clientWidth, 460);
+  const innerW = Math.max(120, W - TL_LEFT - TL_RIGHT);
+  const v0 = state.viewStart, v1 = state.viewEnd, vSpan = Math.max(MIN_SPAN, v1 - v0);
+  const uToX = (u) => TL_LEFT + ((u - v0) / vSpan) * innerW;
+
+  const RULER_H = 22, TURN_H = 18, TOP = RULER_H + TURN_H + 6, ROW_H = 24, ROW_GAP = 5, SEC_GAP = 14;
+  const userY = TOP;
+  const userH = ROW_H + 6;
+  const llmY = userY + userH + SEC_GAP;
+  const llmH = pk.llmLanes * (ROW_H + ROW_GAP);
+  const toolY = llmY + llmH + SEC_GAP;
+  const toolH = pk.toolLanes * (ROW_H + ROW_GAP);
+  const totalH = toolY + toolH + 22;
+
+  let svg = `<svg class="timeline" width="${W}" height="${totalH}" xmlns="http://www.w3.org/2000/svg">`;
+  svg += `<defs>
+    <clipPath id="tlClip"><rect x="${TL_LEFT}" y="0" width="${innerW}" height="${totalH}"/></clipPath>
+    <pattern id="idlePat" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="8" height="8" fill="rgba(217,119,6,0.12)"/><line x1="0" y1="0" x2="0" y2="8" stroke="rgba(217,119,6,0.35)" stroke-width="2"/>
+    </pattern>
+  </defs>`;
+
+  // Top time ruler + vertical gridlines.
+  svg += `<rect x="0" y="0" width="${W}" height="${RULER_H}" fill="#111520"/>`;
+  svg += `<line x1="0" y1="${RULER_H}" x2="${W}" y2="${RULER_H}" stroke="var(--border)"/>`;
+  const visMs0 = tm.uToMs(v0), visMs1 = tm.uToMs(v1), visSpanMs = Math.max(1, visMs1 - visMs0);
+  const tickCount = Math.max(4, Math.min(12, Math.floor(innerW / 95)));
+  for (let i = 0; i <= tickCount; i++) {
+    const u = v0 + (i / tickCount) * vSpan;
+    const x = TL_LEFT + (i / tickCount) * innerW;
+    const relMs = tm.uToMs(u) - tm.s0;
+    svg += `<line x1="${x}" y1="${RULER_H - 4}" x2="${x}" y2="${totalH}" stroke="rgba(255,255,255,0.045)"/>`;
+    if (i < tickCount) {
+      svg += `<text x="${x + 3}" y="14" fill="#7c8aa6" font-size="10" class="mono">${esc(fmtRulerTime(relMs, visSpanMs))}</text>`;
+    }
+  }
+
+  // Clipped viewport content (only render visible turns/events).
+  svg += `<g clip-path="url(#tlClip)">`;
+
+  for (const t of s.turns) {
+    if (t._u1 == null || t._u2 < v0 || t._u1 > v1) continue;
+    const x1 = uToX(t._u1), x2 = uToX(t._u2);
+    const cx1 = Math.max(TL_LEFT, x1), cx2 = Math.min(TL_LEFT + innerW, x2);
+    const w = Math.max(2, cx2 - cx1);
+    const fill = t.turn_idx % 2 === 0 ? "rgba(255,255,255,0.025)" : "rgba(91,156,246,0.035)";
+    svg += `<rect x="${cx1}" y="${RULER_H}" width="${w}" height="${totalH - RULER_H}" fill="${fill}"/>`;
+    if (x1 >= TL_LEFT) svg += `<line x1="${x1}" y1="${RULER_H}" x2="${x1}" y2="${totalH}" stroke="rgba(255,255,255,0.09)" stroke-dasharray="2 3"/>`;
+    if (w > 28) {
+      svg += `<text class="turn-hdr" data-tidx="${t.turn_idx}" x="${cx1 + 4}" y="${RULER_H + 13}" fill="#9aa6bf" font-size="10.5" font-weight="600">Turn ${t.turn_idx + 1} · ${fmtDur(t.end_ms - t.start_ms)}</text>`;
+    }
+  }
+
+  // User-idle spans.
+  for (const g of pk.idleEvents) {
+    if (g._u2 < v0 || g._u1 > v1) continue;
+    const x1 = uToX(g._u1), x2 = uToX(g._u2);
+    const w = Math.max(4, x2 - x1);
+    svg += `<rect class="ev-rect" data-eid="${g._id}" data-cat="${g._cat}" x="${x1}" y="${userY + 2}" width="${w}" height="${ROW_H - 2}" rx="4" fill="url(#idlePat)" stroke="var(--idle)" stroke-width="1" stroke-dasharray="4 2"/>`;
+    const visL = Math.max(TL_LEFT, x1), visR = Math.min(TL_LEFT + innerW, x1 + w);
+    if (visR - visL > 56) {
+      svg += `<text x="${(visL + visR) / 2}" y="${userY + 16}" text-anchor="middle" fill="#fcd34d" font-size="10.5" pointer-events="none">User ${fmtDur(g.duration_ms)}</text>`;
+    }
+  }
+
+  // User turn-initiating pins.
+  for (const u of pk.userMarkers) {
+    if (u._u1 < v0 - 0.01 || u._u1 > v1 + 0.01) continue;
+    const x = uToX(u._u1);
+    svg += `<line x1="${x}" y1="${userY + ROW_H}" x2="${x}" y2="${llmY}" stroke="var(--user)" stroke-opacity="0.5" stroke-width="1"/>`;
+    svg += `<rect class="ev-rect" data-eid="${u._id}" data-cat="${u._cat}" x="${x - 5}" y="${userY + 3}" width="10" height="${ROW_H - 4}" rx="3" fill="var(--user)"/>`;
+  }
+
+  // LLM call bars.
+  for (const c of pk.llmEvents) {
+    if (c._u2 < v0 || c._u1 > v1) continue;
+    const x1 = uToX(c._u1), x2 = uToX(c._u2);
+    const w = Math.max(5, x2 - x1);
+    const y = llmY + c._lane * (ROW_H + ROW_GAP);
+    const fill = c._cat === "failed" ? "var(--err)" : c._cat === "cancelled" ? "var(--cancel)"
+      : c.initiator_type === "user" ? "var(--llm-user)" : "var(--llm-agent)";
+    const cachePct = c.tokens?.cached_pct ?? 0;
+    svg += `<rect class="ev-rect" data-eid="${c._id}" data-cat="${c._cat}" data-mid="${esc(c.message_id || "")}" x="${x1}" y="${y}" width="${w}" height="${ROW_H}" rx="4" fill="${fill}"/>`;
+    if (cachePct > 0 && w > 8) {
+      svg += `<rect x="${x1}" y="${y + ROW_H - 3}" width="${Math.max(2, w * Math.min(100, cachePct) / 100)}" height="3" rx="1" fill="rgba(255,255,255,0.45)" pointer-events="none"/>`;
+    }
+    const visL = Math.max(TL_LEFT, x1), visW = Math.min(TL_LEFT + innerW, x1 + w) - visL;
+    if (visW > 46) {
+      const lbl = `${c.model} · ${fmtDur(c.duration_ms)}`;
+      svg += `<text x="${visL + 5}" y="${y + 15}" fill="#fff" font-size="10.5" pointer-events="none">${esc(lbl.slice(0, Math.floor(visW / 6.2)))}</text>`;
+    }
+  }
+
+  // Tool batch envelopes.
+  for (const bb of pk.batchBoxes) {
+    if (bb.children.length < 2 || bb._u2 < v0 || bb._u1 > v1) continue;
+    const x1 = uToX(bb._u1) - 2, x2 = uToX(bb._u2) + 2;
+    const minL = Math.min(...bb.children.map((c) => c._lane));
+    const maxL = Math.max(...bb.children.map((c) => c._lane));
+    const y1 = toolY + minL * (ROW_H + ROW_GAP) - 2;
+    const h = (maxL - minL + 1) * (ROW_H + ROW_GAP) - ROW_GAP + 4;
+    svg += `<rect x="${x1}" y="${y1}" width="${Math.max(8, x2 - x1)}" height="${h}" rx="5" fill="rgba(16,185,129,0.06)" stroke="rgba(16,185,129,0.35)" stroke-dasharray="3 2" pointer-events="none"/>`;
+  }
+
+  // Individual tool call bars.
+  for (const tc of pk.toolEvents) {
+    if (tc._u2 < v0 || tc._u1 > v1) continue;
+    const x1 = uToX(tc._u1), x2 = uToX(tc._u2);
+    const w = Math.max(5, x2 - x1);
+    const y = toolY + tc._lane * (ROW_H + ROW_GAP);
+    const fill = tc.status === 1 ? "var(--tool-ok)" : tc.status === 2 ? "var(--err)" : "var(--gray)";
+    svg += `<rect class="ev-rect" data-eid="${tc._id}" data-cat="${tc._cat}" data-rid="${esc(tc.request_id || "")}" x="${x1}" y="${y}" width="${w}" height="${ROW_H}" rx="4" fill="${fill}"/>`;
+    const visL = Math.max(TL_LEFT, x1), visW = Math.min(TL_LEFT + innerW, x1 + w) - visL;
+    if (visW > 42) {
+      const lbl = `${tc.name} · ${fmtDur(tc.duration_ms)}`;
+      svg += `<text x="${visL + 5}" y="${y + 15}" fill="#05130d" font-weight="600" font-size="10.5" pointer-events="none">${esc(lbl.slice(0, Math.floor(visW / 6.2)))}</text>`;
+    }
+  }
+
+  // Hover crosshair line (updated on mousemove).
+  svg += `<line id="tlCrosshair" x1="-10" y1="${RULER_H}" x2="-10" y2="${totalH}" stroke="rgba(148,163,184,0.45)" stroke-dasharray="3 3" pointer-events="none" style="display:none"/>`;
+  svg += `</g>`;
+
+  // Pinned left swimlane labels (always visible at any zoom level).
+  svg += `<rect x="0" y="${RULER_H}" width="${TL_LEFT}" height="${totalH - RULER_H}" fill="#0f121a"/>`;
+  svg += `<line x1="${TL_LEFT}" y1="0" x2="${TL_LEFT}" y2="${totalH}" stroke="var(--border)"/>`;
+  const sections = [
+    { y: userY, label: "USER", color: "var(--user)" },
+    { y: llmY, label: `LLM (${pk.llmEvents.length})`, color: "var(--llm-user)" },
+    { y: toolY, label: `TOOLS (${pk.toolEvents.length})`, color: "var(--tool-ok)" },
+  ];
+  for (const sec of sections) {
+    svg += `<line x1="0" y1="${sec.y - 6}" x2="${W}" y2="${sec.y - 6}" stroke="var(--border)"/>`;
+    svg += `<text x="10" y="${sec.y + 15}" fill="${sec.color}" font-size="11" font-weight="700">${sec.label}</text>`;
+  }
+
+  svg += `</svg>`;
+  wrap.innerHTML = svg;
+
+  // Bind hover, click, double-click focus, and clickable turn headers.
+  const tip = $("tooltip");
+  wrap.querySelectorAll(".turn-hdr").forEach((el) => {
+    el.onclick = () => {
+      const t = s.turns[Number(el.dataset.tidx)];
+      if (t && t._u1 != null) focusRange(t._u1, t._u2, 0.06);
+    };
+  });
+  wrap.querySelectorAll(".ev-rect").forEach((rect) => {
+    const ev = pk.eventById.get(rect.dataset.eid);
+    rect.addEventListener("mousemove", (e) => {
+      tip.style.display = "block";
+      tip.style.left = `${Math.min(window.innerWidth - 350, e.clientX + 12)}px`;
+      tip.style.top = `${Math.min(window.innerHeight - 140, e.clientY + 12)}px`;
+      tip.innerHTML = formatTooltip(ev, s.start_ms);
+    });
+    rect.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+    rect.addEventListener("click", (e) => {
+      if (timelineDragged) return;
+      e.stopPropagation();
+      state.selectedCategories.clear();
+      updateLegendCounts();
+      updateMatchNav([]);
+      state.selectedEvent = ev;
+      applyTimelineCategoryHighlight();
+      renderMinimap();
+      renderInspector(ev, s.start_ms);
+      if (state.rightPane === "json") renderInlineConvoJson();
+    });
+    rect.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      focusEvent(ev);
+    });
+  });
+  applyTimelineCategoryHighlight();
+}
+
+function formatTooltip(ev, s0) {
+  if (ev._type === "idle") {
+    return `<strong>User Idle / Typing</strong><br>Before Turn ${ev.before_turn + 1}<br>Duration: <b>${fmtDur(ev.duration_ms)}</b><br>Offset: +${fmtDur(ev.start_ms - s0)}`;
+  }
+  if (ev._type === "user") {
+    return `<strong>User Prompt (Turn ${ev.turn_idx + 1})</strong><br>UserMessage tokens: ${ev.user_msg_tokens ?? "-"}<br>Model: ${esc(ev.model)}<br>Offset: +${fmtDur(ev.start_ms - s0)}`;
+  }
+  if (ev._type === "llm") {
+    const tk = ev.tokens || {};
+    return `<strong>LLM Call · ${esc(ev.model)}</strong> (${esc(ev.initiator_type)})<br>
+      Result: ${esc(ev.result)} (${esc(ev.status_code)})<br>
+      Duration: <b>${fmtDur(ev.duration_ms)}</b> · Offset: +${fmtDur(ev.start_ms - s0)}<br>
+      Prompt: ${fmtTok(tk.prompt)} · Comp: ${fmtTok(tk.completion)} · Cache: ${tk.cached_pct != null ? tk.cached_pct.toFixed(1) + "%" : "-"}`;
+  }
+  const st = ev.status === 1 ? "Success" : ev.status === 2 ? "Failure/Timeout" : `Status ${ev.status}`;
+  return `<strong>Tool · ${esc(ev.name)}</strong><br>
+    Status: <b>${st}</b> · Duration: <b>${fmtDur(ev.duration_ms)}</b><br>
+    Batch wall: ${fmtDur(ev.batch.duration_ms)} (${ev.batch.function_calls.length} parallel call${ev.batch.function_calls.length > 1 ? "s" : ""})<br>
+    Offset: +${fmtDur(ev.start_ms - s0)}`;
+}
+
+const SEG_COLORS = {
+  System: "#64748b", History: "#6366f1", FunctionCalls: "#10b981", Context: "#06b6d4",
+  UserMessage: "#a78bfa", IdeState: "#f59e0b", RepositoryWideCustomInstructions: "#ec4899",
+  AgentSkillsInstructions: "#84cc16", PathSpecificCustomInstructions: "#f97316",
+};
+
+async function renderInspector(ev, s0) {
+  const el = $("inspectorDetail");
+  $("inspectorTitle").textContent = "Event Inspector";
+  $("evFocusBtn").style.display = "inline-block";
+  $("evJsonBtn").style.display = "inline-block";
+  $("evJsonBtn").textContent = state.showEventJson ? "Show Summary" : "Show Raw JSON";
+  $("evJsonCopyBtn").style.display = state.showEventJson ? "inline-block" : "none";
+  $("evCompactMetaLbl").style.display = (state.showEventJson && (ev._type === "llm" || ev._type === "user")) ? "inline-flex" : "none";
+  $("evJsonScopeBtn").style.display = (state.showEventJson && ev._type === "tool") ? "inline-block" : "none";
+  $("evJsonScopeBtn").textContent = state.toolJsonBatch ? "Scope: Tool Batch" : "Scope: Tool Call";
+
+  if (state.showEventJson) {
+    el.innerHTML = `<span style="color:var(--muted)">Loading raw JSON…</span>`;
+    const raw = await getRawSession();
+    if (state.selectedEvent !== ev) return;
+    const seg = extractRawSegment(raw, ev);
+    const text = formatJson(seg, $("evCompactMeta").checked);
+    el.innerHTML = `<pre class="json-pre">${esc(text)}</pre>`;
+    $("evJsonCopyBtn").onclick = () => copyText(text, $("evJsonCopyBtn"));
+    return;
+  }
+
+  if (ev._type === "idle") {
+    el.innerHTML = `<div class="kv">
+      <span class="k">Event</span><span>User Idle / Think Time before Turn ${ev.before_turn + 1}</span>
+      <span class="k">Duration</span><span><b>${fmtDur(ev.duration_ms)}</b></span>
+      <span class="k">Offset</span><span>+${fmtDur(ev.start_ms - s0)} → +${fmtDur(ev.end_ms - s0)}</span>
+    </div>`;
+    return;
+  }
+  if (ev._type === "user") {
+    el.innerHTML = `<div class="kv">
+      <span class="k">Event</span><span>User Turn Start (Turn ${ev.turn_idx + 1})</span>
+      <span class="k">Started</span><span class="mono">${new Date(ev.start_ms).toISOString()} (+${fmtDur(ev.start_ms - s0)})</span>
+      <span class="k">UserMessage Tokens</span><span>${ev.user_msg_tokens ?? "-"}</span>
+      <span class="k">Target Model</span><span>${esc(ev.model)}</span>
+      <span class="k">Message ID</span><span class="mono">${esc(ev.message_id)}</span>
+    </div>`;
+    return;
+  }
+  if (ev._type === "llm") {
+    const tk = ev.tokens || {};
+    const segs = Object.entries(ev.segment_tokens || {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+    const segSum = segs.reduce((a, [, v]) => a + v, 0) || 1;
+    const bar = segs.map(([k, v]) =>
+      `<div style="width:${(v * 100 / segSum).toFixed(1)}%;background:${SEG_COLORS[k] || "#475569"}" title="${esc(k)}: ${v.toLocaleString()} tok"></div>`
+    ).join("");
+    const segTags = segs.map(([k, v]) =>
+      `<span class="leg"><i class="dot" style="background:${SEG_COLORS[k] || "#475569"}"></i>${esc(k)} ${fmtTok(v)} (${(v * 100 / segSum).toFixed(0)}%)</span>`
+    ).join(" ");
+    el.innerHTML = `<div class="kv">
+      <span class="k">LLM Call</span><span>Turn ${ev.turn_idx + 1} · <b>${esc(ev.model)}</b> (${esc(ev.initiator_type)})</span>
+      <span class="k">Result</span><span>${esc(ev.result)} / ${esc(ev.status_code)}</span>
+      <span class="k">Timing</span><span><b>${fmtDur(ev.duration_ms)}</b> at +${fmtDur(ev.start_ms - s0)} → +${fmtDur(ev.end_ms - s0)} <span class="mono" style="color:var(--muted)">(ended ${esc(ev.timestamp)})</span></span>
+      <span class="k">Tokens</span><span>Prompt <b>${fmtTok(tk.prompt)}</b> · Cached <b>${fmtTok(tk.cached)}</b> (${tk.cached_pct != null ? tk.cached_pct.toFixed(1) + "%" : "-"}) · Completion <b>${fmtTok(tk.completion)}</b></span>
+      <span class="k">Message ID</span><span class="mono">${esc(ev.message_id)}</span>
+    </div>
+    ${segs.length ? `<div style="margin-top:8px"><div style="font-size:11px;color:var(--muted)">Prompt segment breakdown (message_metadata):</div><div class="seg-bar">${bar}</div><div style="display:flex;flex-wrap:wrap;gap:6px 10px;font-size:11px">${segTags}</div></div>` : ""}`;
+    return;
+  }
+  const b = ev.batch;
+  const rows = b.function_calls.map((fc, i) => {
+    const st = fc.status === 1 ? `<span class="pill ok">OK</span>` : fc.status === 2 ? `<span class="pill err">Fail</span>` : `<span class="pill">Status ${fc.status}</span>`;
+    return `<tr style="${i === ev.fc_idx ? "background:rgba(91,156,246,.14)" : ""}">
+      <td class="mono">${esc(fc.name)}</td><td>${st}</td><td class="mono">${fmtDur(fc.duration_ms)}</td>
+    </tr>`;
+  }).join("");
+  el.innerHTML = `<div class="kv" style="margin-bottom:8px">
+    <span class="k">Tool Call</span><span class="mono"><b>${esc(ev.name)}</b> (Turn ${ev.turn_idx + 1})</span>
+    <span class="k">Batch Timing</span><span>Wall <b>${fmtDur(b.duration_ms)}</b> at +${fmtDur(ev.start_ms - s0)} · auto_continue: ${String(b.auto_continue)}</span>
+    <span class="k">Linked LLM ID</span><span class="mono">${esc(b.request_id || "-")}</span>
+  </div>
+  <table class="tbl"><thead><tr><th>Tool in Batch</th><th>Status</th><th>Duration</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function renderSparkline() {
+  const s = state.session;
+  const calls = [];
+  for (const t of s.turns) for (const c of t.llm_calls) if ((c.tokens?.prompt || 0) > 0) calls.push(c);
+  const el = $("sparklineWrap");
+  if (!calls.length) { el.innerHTML = `<span style="color:var(--muted)">No token data in this trace.</span>`; return; }
+
+  const W = 420, H = 155, P = 28;
+  const maxP = Math.max(...calls.map((c) => c.tokens.prompt), 1);
+  const dx = calls.length > 1 ? (W - P * 2) / (calls.length - 1) : 0;
+  const ptsP = calls.map((c, i) => `${P + i * dx},${H - P - (c.tokens.prompt / maxP) * (H - P * 2)}`).join(" ");
+  const ptsC = calls.map((c, i) => `${P + i * dx},${H - P - ((c.tokens.cached || 0) / maxP) * (H - P * 2)}`).join(" ");
+
+  el.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:175px;display:block">
+      <line x1="${P}" y1="${P}" x2="${P}" y2="${H - P}" stroke="var(--border)"/>
+      <line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" stroke="var(--border)"/>
+      <text x="${P + 4}" y="${P + 8}" fill="var(--muted)" font-size="10">Max ${fmtTok(maxP)} prompt tok</text>
+      <text x="${W - P}" y="${H - 8}" text-anchor="end" fill="var(--muted)" font-size="10">${calls.length} LLM calls</text>
+      <polyline fill="none" stroke="var(--llm-user)" stroke-width="2" points="${ptsP}"/>
+      <polyline fill="none" stroke="var(--tool-ok)" stroke-width="1.8" stroke-dasharray="4 2" points="${ptsC}"/>
+    </svg>
+    <div style="display:flex;gap:12px;font-size:11px;color:var(--muted)">
+      <span class="leg"><i class="dot" style="background:var(--llm-user)"></i>Prompt tokens</span>
+      <span class="leg"><i class="dot" style="background:var(--tool-ok)"></i>Cached tokens</span>
+    </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// On-demand metrics
+// ---------------------------------------------------------------------------
+
+function renderMetricButtons() {
+  const grid = $("metricGrid");
+  grid.innerHTML = state.meta.metrics.map((m) => `
+    <button class="m-btn" data-mid="${esc(m.id)}">
+      <span class="t">${esc(m.title)}</span>
+      <span class="d">${esc(m.description)}</span>
+      <span class="pill" style="align-self:flex-start;margin-top:2px">${m.scope === "session" ? "Current Convo" : "Filtered Set"}</span>
+    </button>
+  `).join("");
+  grid.querySelectorAll(".m-btn").forEach((b) => {
+    b.onclick = () => runMetric(b.dataset.mid);
+  });
+}
+
+async function runMetric(mid) {
+  state.activeMetric = mid;
+  document.querySelectorAll(".m-btn").forEach((b) => b.classList.toggle("active", b.dataset.mid === mid));
+  const out = $("metricOutput");
+  out.innerHTML = `<div class="empty">Computing metric…</div>`;
+  const p = currentFilterParams();
+  if (state.selectedId) p.set("session_id", state.selectedId);
+  let res;
+  try {
+    res = await fetchJson(`/api/metrics/${encodeURIComponent(mid)}?${p}`);
+  } catch (err) {
+    out.innerHTML = `<div class="sql-err" style="display:block">${esc(err.message)}</div>`;
+    return;
+  }
+
+  let html = `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+    <div><strong>${esc(res.title)}</strong> <span class="pill">computed in ${res.elapsed_ms} ms</span></div>
+    ${res.table ? `<button id="csvBtn">Export CSV</button>` : ""}
+  </div>`;
+  if (res.summary?.length) {
+    html += `<div class="kpi-row" style="margin-bottom:12px">${res.summary.map((s) =>
+      `<div class="kpi"><div class="k">${esc(s.label)}</div><div class="v">${esc(s.value)}</div></div>`
+    ).join("")}</div>`;
+  }
+  if (res.chart && res.chart.labels?.length) {
+    html += `<div class="card" style="margin-bottom:12px"><h3>${esc(res.chart.title)}</h3>${renderBarChart(res.chart)}</div>`;
+  }
+  if (res.table && res.table.rows?.length) {
+    html += `<div class="card" style="overflow-x:auto"><table class="tbl"><thead><tr>${
+      res.table.columns.map((c) => `<th>${esc(c)}</th>`).join("")
+    }</tr></thead><tbody>${
+      res.table.rows.map((r) => `<tr>${r.map((v) => `<td>${esc(v)}</td>`).join("")}</tr>`).join("")
+    }</tbody></table></div>`;
+  }
+  out.innerHTML = html;
+
+  if (res.table && $("csvBtn")) {
+    $("csvBtn").onclick = () => {
+      const lines = [res.table.columns, ...res.table.rows].map((r) =>
+        r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")
+      ).join("\n");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([lines], { type: "text/csv" }));
+      a.download = `${res.id}.csv`;
+      a.click();
+    };
+  }
+}
+
+function renderBarChart(chart) {
+  const maxV = Math.max(...chart.values, 1);
+  const ROW = 24, LBL_W = 190, BAR_W = 460, VAL_W = 90;
+  const H = chart.labels.length * ROW + 12;
+  const W = LBL_W + BAR_W + VAL_W;
+  let bars = "";
+  chart.labels.forEach((lbl, i) => {
+    const v = chart.values[i];
+    const y = 6 + i * ROW;
+    const w = Math.max(2, (v / maxV) * BAR_W);
+    bars += `<text x="${LBL_W - 8}" y="${y + 15}" text-anchor="end" fill="var(--text)" font-size="11.5">${esc(String(lbl).slice(0, 28))}</text>`;
+    bars += `<rect x="${LBL_W}" y="${y + 3}" width="${w}" height="16" rx="3" fill="var(--accent)"/>`;
+    bars += `<text x="${LBL_W + w + 6}" y="${y + 15}" fill="var(--muted)" font-size="11">${v.toLocaleString()} ${esc(chart.unit || "")}</text>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;display:block">${bars}</svg>`;
+}
+
+// ---------------------------------------------------------------------------
+// Wire UI controls
+// ---------------------------------------------------------------------------
+
+document.querySelectorAll(".tab").forEach((t) => {
+  t.onclick = () => {
+    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
+    document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `tab-${t.dataset.tab}`));
+  };
+});
+
+$("filterForm").onsubmit = (e) => {
+  e.preventDefault();
+  loadSessions(0);
+  if (state.activeMetric && state.activeMetric !== "session_deep") runMetric(state.activeMetric);
+};
+$("sqlHelpToggle").onclick = (e) => {
+  e.preventDefault();
+  $("sqlHelp").classList.toggle("open");
+};
+$("fSql").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    $("filterForm").requestSubmit();
+  }
+});
+$("resetBtn").onclick = () => {
+  $("filterForm").reset();
+  $("filterError").style.display = "none";
+  loadSessions(0);
+  if (state.activeMetric && state.activeMetric !== "session_deep") runMetric(state.activeMetric);
+};
+$("prevBtn").onclick = () => loadSessions(Math.max(0, state.offset - state.limit));
+$("nextBtn").onclick = () => loadSessions(state.offset + state.limit);
+
+$("modeBtn").onclick = () => {
+  state.compressed = !state.compressed;
+  $("modeBtn").textContent = state.compressed ? "Mode: Compressed Gaps" : "Mode: Real Time";
+  if (state.session) {
+    state.timeModel = buildTimeModel(state.session);
+    assignVisualCoords();
+    state.viewStart = 0;
+    state.viewEnd = 1;
+    $("zoomLabel").textContent = "1.0×";
+    renderMinimap();
+    renderTimeline();
+  }
+};
+$("zoomInBtn").onclick = () => { if (state.packed) zoomAround((state.viewStart + state.viewEnd) / 2, 1 / 1.7); };
+$("zoomOutBtn").onclick = () => { if (state.packed) zoomAround((state.viewStart + state.viewEnd) / 2, 1.7); };
+$("zoomFitBtn").onclick = () => { if (state.packed) setViewport(0, 1); };
+$("matchPrevBtn").onclick = () => stepMatch(-1);
+$("matchNextBtn").onclick = () => stepMatch(1);
+$("matchFocusBtn").onclick = () => {
+  const m = getSelectedCategoryEvents();
+  if (m[state.matchIdx]) focusEvent(m[state.matchIdx]);
+};
+$("evFocusBtn").onclick = () => { if (state.selectedEvent) focusEvent(state.selectedEvent); };
+
+// Direct canvas wheel zoom (anchored at cursor X) + horizontal pan + hover crosshair.
+let timelineDragged = false;
+{
+  const wrap = $("timelineWrap");
+  wrap.addEventListener("wheel", (e) => {
+    if (!state.packed) return;
+    e.preventDefault();
+    const rect = wrap.getBoundingClientRect();
+    const innerW = Math.max(120, rect.width - TL_LEFT - TL_RIGHT);
+    const span = state.viewEnd - state.viewStart;
+    if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      const du = (delta / innerW) * span * 1.1;
+      setViewport(state.viewStart + du, state.viewEnd + du);
+    } else {
+      const relX = clamp((e.clientX - rect.left - TL_LEFT) / innerW, 0, 1);
+      const uAtCursor = state.viewStart + relX * span;
+      const factor = e.deltaY > 0 ? 1.24 : 1 / 1.24;
+      zoomAround(uAtCursor, factor);
+    }
+  }, { passive: false });
+
+  wrap.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || !state.packed) return;
+    const startX = e.clientX;
+    const startV0 = state.viewStart, startV1 = state.viewEnd, span = startV1 - startV0;
+    const innerW = Math.max(120, wrap.clientWidth - TL_LEFT - TL_RIGHT);
+    timelineDragged = false;
+    const onMove = (mv) => {
+      const dx = mv.clientX - startX;
+      if (!timelineDragged && Math.abs(dx) > 4) {
+        timelineDragged = true;
+        wrap.classList.add("panning");
+      }
+      if (timelineDragged) {
+        const du = -(dx / innerW) * span;
+        setViewport(startV0 + du, startV1 + du);
+      }
+    };
+    const onUp = () => {
+      wrap.classList.remove("panning");
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (timelineDragged) setTimeout(() => { timelineDragged = false; }, 0);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  });
+
+  wrap.addEventListener("mousemove", (e) => {
+    const line = $("tlCrosshair");
+    if (!line || !state.packed) return;
+    const rect = wrap.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    if (x >= TL_LEFT && x <= rect.width - TL_RIGHT) {
+      line.style.display = "";
+      line.setAttribute("x1", x);
+      line.setAttribute("x2", x);
+    } else {
+      line.style.display = "none";
+    }
+  });
+  wrap.addEventListener("mouseleave", () => {
+    const line = $("tlCrosshair");
+    if (line) line.style.display = "none";
+  });
+}
+
+// Minimap interactions: drag viewport box to pan, drag outside to brush-zoom, click outside to jump.
+{
+  const mm = $("minimapWrap");
+  mm.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || !state.packed) return;
+    e.preventDefault();
+    const rect = mm.getBoundingClientRect();
+    const innerW = Math.max(100, rect.width - TL_LEFT - TL_RIGHT);
+    const xToU = (clientX) => clamp((clientX - rect.left - TL_LEFT) / innerW, 0, 1);
+    const startU = xToU(e.clientX);
+    const insideView = startU >= state.viewStart && startU <= state.viewEnd;
+    const origV0 = state.viewStart, origSpan = state.viewEnd - state.viewStart;
+    let moved = false;
+
+    const onMove = (mv) => {
+      const curU = xToU(mv.clientX);
+      if (Math.abs(curU - startU) > 0.004) moved = true;
+      if (insideView) {
+        const du = curU - startU;
+        setViewport(origV0 + du, origV0 + origSpan + du);
+      } else {
+        const brush = $("mmBrush");
+        if (brush) {
+          const a = Math.min(startU, curU), b = Math.max(startU, curU);
+          brush.style.display = "";
+          brush.setAttribute("x", TL_LEFT + a * innerW);
+          brush.setAttribute("width", Math.max(2, (b - a) * innerW));
+        }
+      }
+    };
+    const onUp = (up) => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      const brush = $("mmBrush");
+      if (brush) brush.style.display = "none";
+      const endU = xToU(up.clientX);
+      if (!insideView) {
+        if (moved && Math.abs(endU - startU) > 0.006) {
+          setViewport(Math.min(startU, endU), Math.max(startU, endU));
+        } else {
+          setViewport(startU - origSpan / 2, startU + origSpan / 2);
+        }
+      }
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  });
+}
+
+// Keyboard navigation (Perfetto-style W/A/S/D, +/-, 0/F, [/] for match stepping).
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { $("jsonModal").classList.remove("open"); return; }
+  const tag = (e.target?.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "textarea" || tag === "select" || !state.packed) return;
+  if ($("jsonModal").classList.contains("open")) return;
+  const k = e.key.toLowerCase();
+  const mid = (state.viewStart + state.viewEnd) / 2;
+  const panStep = (state.viewEnd - state.viewStart) * 0.25;
+  if (k === "w" || k === "+" || k === "=") { zoomAround(mid, 1 / 1.5); }
+  else if (k === "s" || k === "-") { zoomAround(mid, 1.5); }
+  else if (k === "a" || e.key === "ArrowLeft") { setViewport(state.viewStart - panStep, state.viewEnd - panStep); }
+  else if (k === "d" || e.key === "ArrowRight") { setViewport(state.viewStart + panStep, state.viewEnd + panStep); }
+  else if (k === "f" || k === "0") { setViewport(0, 1); }
+  else if (e.key === "[") { stepMatch(-1); }
+  else if (e.key === "]") { stepMatch(1); }
+});
+
+function copyText(text, btn) {
+  navigator.clipboard.writeText(text).then(() => {
+    const orig = btn.textContent;
+    btn.textContent = "Copied!";
+    setTimeout(() => { btn.textContent = orig; }, 1200);
+  });
+}
+
+let modalFullJson = "";
+async function renderConvoJsonModal() {
+  const raw = await getRawSession();
+  if (!raw) return;
+  modalFullJson = formatJson(raw, false);
+  const targets = getHighlightTargets(raw);
+  $("jsonModalTitle").textContent = `Raw JSON · ${raw.session_id}`;
+  $("jsonModalMeta").textContent = `${(modalFullJson.length / 1024).toFixed(1)} KB`;
+  $("jsonModalPre").innerHTML = renderJsonHtml(raw, targets, $("jsonCompactMeta").checked);
+  scrollHighlightIntoView($("jsonModalPre"));
+}
+
+$("convoJsonBtn").onclick = async () => {
+  if (!state.selectedId) return;
+  $("jsonModal").classList.add("open");
+  $("jsonModalPre").textContent = "Loading raw JSON…";
+  const raw = await getRawSession();
+  if (!raw) return;
+  // Auto-collapse verbose message_metadata arrays when raw JSON exceeds 1.5 MB so DOM stays responsive.
+  const fullLen = JSON.stringify(raw).length;
+  $("jsonCompactMeta").checked = fullLen > 1_500_000;
+  await renderConvoJsonModal();
+};
+$("jsonCompactMeta").onchange = renderConvoJsonModal;
+$("jsonCopyBtn").onclick = () => copyText($("jsonModalPre").textContent, $("jsonCopyBtn"));
+$("jsonDownloadBtn").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([modalFullJson], { type: "application/json" }));
+  a.download = `${state.selectedId || "session"}.json`;
+  a.click();
+};
+$("jsonCloseBtn").onclick = () => $("jsonModal").classList.remove("open");
+$("jsonModal").onclick = (e) => { if (e.target === $("jsonModal")) $("jsonModal").classList.remove("open"); };
+
+$("evJsonBtn").onclick = () => {
+  state.showEventJson = !state.showEventJson;
+  if (state.selectedEvent && state.session) renderInspector(state.selectedEvent, state.session.start_ms);
+};
+$("evJsonScopeBtn").onclick = () => {
+  state.toolJsonBatch = !state.toolJsonBatch;
+  if (state.selectedCategories.size > 0) applyCategorySelection(false);
+  else if (state.selectedEvent && state.session) renderInspector(state.selectedEvent, state.session.start_ms);
+  if (state.rightPane === "json") renderInlineConvoJson();
+};
+$("evCompactMeta").onchange = () => {
+  if (state.selectedCategories.size > 0) applyCategorySelection(false);
+  else if (state.selectedEvent && state.session && state.showEventJson) renderInspector(state.selectedEvent, state.session.start_ms);
+};
+
+document.querySelectorAll("#legendBar .leg-chip[data-cat]").forEach((btn) => {
+  btn.onclick = () => {
+    if (!state.session) return;
+    const cat = btn.dataset.cat;
+    state.selectedEvent = null;
+    if (state.selectedCategories.has(cat)) state.selectedCategories.delete(cat);
+    else state.selectedCategories.add(cat);
+    applyCategorySelection(true);
+  };
+});
+$("legClearBtn").onclick = () => {
+  state.selectedCategories.clear();
+  applyCategorySelection(false);
+};
+
+function setRightPane(mode) {
+  state.rightPane = mode;
+  $("rightSparkBtn").classList.toggle("active", mode === "spark");
+  $("rightJsonBtn").classList.toggle("active", mode === "json");
+  $("sparklineWrap").style.display = mode === "spark" ? "block" : "none";
+  $("inlineJsonWrap").style.display = mode === "json" ? "block" : "none";
+  $("rightJsonControls").style.display = mode === "json" ? "flex" : "none";
+  if (mode === "json") renderInlineConvoJson();
+}
+$("rightSparkBtn").onclick = () => setRightPane("spark");
+$("rightJsonBtn").onclick = () => setRightPane("json");
+$("inlineCompactMeta").onchange = renderInlineConvoJson;
+$("inlineJsonCopyBtn").onclick = () => copyText($("inlineJsonPre").textContent, $("inlineJsonCopyBtn"));
+$("inlineJsonExpandBtn").onclick = () => $("convoJsonBtn").click();
+
+// Drag-to-resize handles for sidebar width, inspector height, and inspector left/right split.
+function attachResizer(handle, onMove, onEnd) {
+  handle.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    handle.classList.add("dragging");
+    document.body.classList.add("resizing");
+    const move = (ev) => onMove(ev);
+    const up = () => {
+      handle.classList.remove("dragging");
+      document.body.classList.remove("resizing");
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      if (onEnd) onEnd();
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  });
+}
+
+attachResizer(
+  $("resizerSidebar"),
+  (ev) => {
+    const w = Math.max(220, Math.min(620, ev.clientX));
+    document.querySelector(".sidebar").style.width = `${w}px`;
+  },
+  () => { if (state.session) { renderMinimap(); renderTimeline(); } }
+);
+attachResizer(
+  $("resizerInspector"),
+  (ev) => {
+    const h = Math.max(140, Math.min(window.innerHeight - 240, window.innerHeight - ev.clientY));
+    $("inspector").style.height = `${h}px`;
+  }
+);
+attachResizer(
+  $("resizerSplit"),
+  (ev) => {
+    const rect = $("inspector").getBoundingClientRect();
+    const pct = Math.max(22, Math.min(78, ((ev.clientX - rect.left) / rect.width) * 100));
+    $("inspLeft").style.flex = `0 0 ${pct.toFixed(1)}%`;
+  }
+);
+
+window.addEventListener("resize", () => { if (state.session) { renderMinimap(); renderTimeline(); } });
+init();
+</script>
+</body>
+</html>

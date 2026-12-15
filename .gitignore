@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.trace_viewer.sqlite*
+
+# Downloaded dataset & split JSON outputs
+traces/
+traces_json/
+downloaded_data/
