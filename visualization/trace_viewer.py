@@ -29,6 +29,7 @@ import os
 from pathlib import Path
 import sqlite3
 import sys
+import threading
 import time
 from urllib.parse import parse_qs, urlparse
 
@@ -597,10 +598,9 @@ _QUERY_SCHEMA = {
 }
 
 
-def _open_readonly_conn(db_path: Path, timeout_s: float = 3.0) -> sqlite3.Connection:
+def _open_readonly_conn(db_path: Path, timeout_s: float | None = 15.0) -> sqlite3.Connection:
     """Open a strictly read-only SQLite connection safe for user-supplied WHERE expressions."""
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    deadline = time.monotonic() + timeout_s
 
     def _authorizer(action, arg1, arg2, dbname, source):
         if action == sqlite3.SQLITE_SELECT or action == sqlite3.SQLITE_FUNCTION:
@@ -610,7 +610,9 @@ def _open_readonly_conn(db_path: Path, timeout_s: float = 3.0) -> sqlite3.Connec
         return sqlite3.SQLITE_DENY
 
     conn.set_authorizer(_authorizer)
-    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 50_000)
+    if timeout_s is not None:
+        deadline = time.monotonic() + timeout_s
+        conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 50_000)
     return conn
 
 
@@ -735,14 +737,17 @@ def metric_time_breakdown(conn: sqlite3.Connection, where: str, params: list, se
 
 
 def metric_tool_usage(conn: sqlite3.Connection, where: str, params: list, session=None) -> dict:
+    from_sql = (
+        "FROM session_tools st"
+        if where == "1=1"
+        else f"FROM session_tools st JOIN sessions s ON s.session_id = st.session_id WHERE {where}"
+    )
     rows = conn.execute(
         f"""
         SELECT st.name, SUM(st.calls) AS calls, SUM(st.failed) AS failed,
-               SUM(st.dur_ms) AS dur_ms, COUNT(DISTINCT st.session_id) AS sess_cnt
-        FROM session_tools st
-        JOIN sessions s ON s.session_id = st.session_id
-        WHERE {where}
-        GROUP BY st.name
+               SUM(st.dur_ms) AS dur_ms, COUNT(*) AS sess_cnt
+        {from_sql}
+        GROUP BY +st.name
         ORDER BY calls DESC
         LIMIT 25
         """,
@@ -775,16 +780,19 @@ def metric_tool_usage(conn: sqlite3.Connection, where: str, params: list, sessio
 
 
 def metric_model_comparison(conn: sqlite3.Connection, where: str, params: list, session=None) -> dict:
+    from_sql = (
+        "FROM session_models sm"
+        if where == "1=1"
+        else f"FROM session_models sm JOIN sessions s ON s.session_id = sm.session_id WHERE {where}"
+    )
     rows = conn.execute(
         f"""
-        SELECT sm.model, COUNT(DISTINCT sm.session_id) AS sess_cnt,
+        SELECT sm.model, COUNT(*) AS sess_cnt,
                SUM(sm.calls) AS calls, SUM(sm.failed) AS failed,
                SUM(sm.dur_ms) AS dur_ms, SUM(sm.prompt_tokens) AS pt,
                SUM(sm.completion_tokens) AS ct, SUM(sm.cached_tokens) AS cat
-        FROM session_models sm
-        JOIN sessions s ON s.session_id = sm.session_id
-        WHERE {where}
-        GROUP BY sm.model
+        {from_sql}
+        GROUP BY +sm.model
         ORDER BY calls DESC
         LIMIT 25
         """,
@@ -1003,6 +1011,9 @@ METRICS = {
 # ---------------------------------------------------------------------------
 
 def make_handler(db_path: Path):
+    meta_lock = threading.Lock()
+    meta_cache: dict | None = None
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             # Keep terminal quiet unless there is an error status.
@@ -1017,13 +1028,16 @@ def make_handler(db_path: Path):
             self.end_headers()
             self.wfile.write(data)
 
-        def _conn(self) -> sqlite3.Connection:
-            return _open_readonly_conn(db_path)
+        def _conn(self, timeout_s: float | None = 15.0) -> sqlite3.Connection:
+            return _open_readonly_conn(db_path, timeout_s=timeout_s)
 
         def do_GET(self) -> None:
+            nonlocal meta_cache
             parsed = urlparse(self.path)
             path = parsed.path
             qs = parse_qs(parsed.query)
+            has_custom_sql = bool((qs.get("sql") or [""])[0].strip())
+            query_timeout = 5.0 if has_custom_sql else 15.0
 
             if path in ("/", "/index.html"):
                 body = _HTML_PATH.read_bytes()
@@ -1035,23 +1049,31 @@ def make_handler(db_path: Path):
                 return
 
             if path == "/api/meta":
-                with self._conn() as conn:
-                    total = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
-                    dates = [r[0] for r in conn.execute("SELECT DISTINCT date FROM sessions ORDER BY date")]
-                    models = [r[0] for r in conn.execute(
-                        "SELECT model FROM session_models GROUP BY model ORDER BY SUM(calls) DESC LIMIT 50"
-                    )]
-                    tools = [r[0] for r in conn.execute(
-                        "SELECT name FROM session_tools GROUP BY name ORDER BY SUM(calls) DESC LIMIT 80"
-                    )]
-                metrics_meta = [
-                    {"id": k, "title": v["title"], "description": v["description"], "scope": v["scope"]}
-                    for k, v in METRICS.items()
-                ]
-                self._send_json({
-                    "total_sessions": total, "dates": dates, "models": models,
-                    "tools": tools, "metrics": metrics_meta, "query_schema": _QUERY_SCHEMA,
-                })
+                if meta_cache is None:
+                    with meta_lock:
+                        if meta_cache is None:
+                            try:
+                                with self._conn(timeout_s=None) as conn:
+                                    total = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+                                    dates = [r[0] for r in conn.execute("SELECT DISTINCT date FROM sessions ORDER BY date")]
+                                    models = [r[0] for r in conn.execute(
+                                        "SELECT model FROM session_models GROUP BY +model ORDER BY SUM(calls) DESC LIMIT 50"
+                                    )]
+                                    tools = [r[0] for r in conn.execute(
+                                        "SELECT name FROM session_tools GROUP BY +name ORDER BY SUM(calls) DESC LIMIT 80"
+                                    )]
+                            except sqlite3.Error as exc:
+                                self._send_json({"error": f"Database error: {exc}"}, status=500)
+                                return
+                            metrics_meta = [
+                                {"id": k, "title": v["title"], "description": v["description"], "scope": v["scope"]}
+                                for k, v in METRICS.items()
+                            ]
+                            meta_cache = {
+                                "total_sessions": total, "dates": dates, "models": models,
+                                "tools": tools, "metrics": metrics_meta, "query_schema": _QUERY_SCHEMA,
+                            }
+                self._send_json(meta_cache)
                 return
 
             if path == "/api/sessions":
@@ -1063,7 +1085,7 @@ def make_handler(db_path: Path):
                     limit = min(max(int((qs.get("limit") or ["50"])[0]), 1), 200)
                     offset = max(int((qs.get("offset") or ["0"])[0]), 0)
 
-                    with self._conn() as conn:
+                    with self._conn(timeout_s=query_timeout) as conn:
                         total = conn.execute(f"SELECT COUNT(*) FROM sessions s WHERE {where}", params).fetchone()[0]
                         rows = conn.execute(
                             f"""
@@ -1115,7 +1137,7 @@ def make_handler(db_path: Path):
                     return
                 try:
                     where, params = build_filter_where(qs)
-                    with self._conn() as conn:
+                    with self._conn(timeout_s=query_timeout) as conn:
                         sess = None
                         sid_vals = qs.get("session_id")
                         if sid_vals and sid_vals[0]:

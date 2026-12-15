@@ -67,7 +67,15 @@
   .sess-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   .sess-id { font-size: 12px; font-weight: 600; color: var(--text); }
-  .sess-sub { font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; }
+  .sess-sub { font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+  [data-tip] { cursor: help; }
+  .sess-item [data-tip] { border-bottom: 1px dotted rgba(139,150,173,.35); }
+  .sess-item .pill[data-tip] { border-bottom: 1px solid; }
+  .help-pill {
+    font-size: 10.5px; padding: 1px 7px; border-radius: 99px; background: var(--panel2);
+    border: 1px solid var(--border); color: var(--accent); cursor: help; user-select: none;
+  }
+  .help-pill:hover { border-color: var(--accent); background: rgba(91,156,246,.12); }
   .pager { display: flex; gap: 6px; padding: 7px 10px; border-top: 1px solid var(--border); align-items: center; justify-content: space-between; }
 
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -184,8 +192,11 @@
   .tooltip {
     position: fixed; pointer-events: none; z-index: 99; display: none;
     background: #111520; border: 1px solid var(--accent); border-radius: 6px;
-    padding: 7px 10px; font-size: 12px; max-width: 340px; box-shadow: 0 6px 20px rgba(0,0,0,.5);
+    padding: 8px 11px; font-size: 12px; line-height: 1.45; max-width: 360px;
+    box-shadow: 0 6px 20px rgba(0,0,0,.55); color: var(--text);
   }
+  .tooltip .tip-muted { color: var(--muted); font-size: 11px; }
+  .tooltip .tip-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin-top: 5px; align-items: baseline; }
 
   /* Metrics tab */
   .metrics-body { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
@@ -307,7 +318,7 @@
     </form>
     <div class="list-bar">
       <span id="matchCount">0 matching</span>
-      <span id="pageInfo"></span>
+      <span id="labelsLegendHint" class="help-pill">? Labels</span>
     </div>
     <div id="sessionList" class="session-list"></div>
     <div class="pager">
@@ -454,6 +465,43 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const tipAttr = (html) => `data-tip="${esc(html)}"`;
+
+function showTip(html, clientX, clientY) {
+  const tip = $("tooltip");
+  tip.innerHTML = html;
+  tip.style.display = "block";
+  const pad = 12;
+  let x = clientX + pad;
+  let y = clientY + pad;
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  if (x + w > window.innerWidth - 8) x = Math.max(8, clientX - w - pad);
+  if (y + h > window.innerHeight - 8) y = Math.max(8, window.innerHeight - h - 8);
+  tip.style.left = `${x}px`;
+  tip.style.top = `${y}px`;
+}
+function hideTip() { $("tooltip").style.display = "none"; }
+
+document.addEventListener("mousemove", (e) => {
+  const el = e.target.closest?.("[data-tip]");
+  if (el) showTip(el.dataset.tip, e.clientX, e.clientY);
+});
+document.addEventListener("mouseout", (e) => {
+  const el = e.target.closest?.("[data-tip]");
+  if (el && !el.contains(e.relatedTarget)) hideTip();
+});
+$("sessionList").addEventListener("scroll", hideTip, { passive: true });
+$("labelsLegendHint").dataset.tip = `
+  <strong>Session Card Labels &amp; Badges</strong>
+  <div class="tip-grid">
+    <span class="mono" style="color:var(--text)">e138aa9694f3</span><span>First 12 chars of anonymized <code>session_id</code></span>
+    <span class="mono" style="color:var(--accent)">12m 34s</span><span>End-to-end session wall-clock duration (incl. user idle time)</span>
+    <span><b>11T · 59 LLM · 33 tools</b></span><span>User <b>T</b>urns · <b>LLM</b> model calls · <b>tool</b> invocations</span>
+    <span><b>cache 77.8%</b></span><span>Prompt KV-cache hit rate (<code>cached / prompt</code> tokens)</span>
+    <span><span class="pill">batch×N</span></span><span>Max parallel tool calls executed in a single batch (<code>N ≥ 2</code>)</span>
+    <span><span class="pill err">N err</span></span><span>Failed/cancelled LLM calls + failed/timed-out tool calls</span>
+    <span><span class="pill warn">compact</span></span><span>Context compaction: ≥30% prompt token drop from ≥10k tokens</span>
+  </div>`;
 
 function fmtDur(ms) {
   if (ms == null || isNaN(ms)) return "-";
@@ -578,18 +626,25 @@ async function loadSessions(offset = 0) {
   }
   list.innerHTML = data.sessions.map((s) => {
     const errs = s.failed_llm + s.failed_tools;
+    const idTip = `<strong>Session ID</strong><br><span class="mono">${esc(s.session_id)}</span><br><span class="tip-muted">UTC Date:</span> <b>${esc(s.date)}</b><br><span class="tip-muted">Models:</span> ${esc(s.models || "-")}`;
+    const wallTip = `<strong>Session Wall-Clock Span</strong><br>Total elapsed (first to last event): <b>${fmtDur(s.wall_ms)}</b><br>LLM sum: <b>${fmtDur(s.llm_sum_ms)}</b> · Tool sum: <b>${fmtDur(s.tool_sum_ms)}</b><br>User idle between turns: <b>${fmtDur(s.user_idle_ms)}</b>`;
+    const volTip = `<strong>Conversation Volume</strong><br><b>${s.turns}</b> user turn${s.turns === 1 ? "" : "s"} (<b>T</b>)<br><b>${s.llm_calls}</b> LLM call${s.llm_calls === 1 ? "" : "s"}<br><b>${s.tool_calls}</b> tool function call${s.tool_calls === 1 ? "" : "s"}`;
+    const cacheTip = `<strong>Prompt KV-Cache Hit Rate</strong><br><b>${s.cache_pct}%</b> of prompt tokens served from KV cache.<br>Prompt tokens: <b>${fmtTok(s.prompt_tokens)}</b> · Completion: <b>${fmtTok(s.completion_tokens)}</b>`;
+    const batchTip = `<strong>Parallel Tool Batch (batch×${s.max_batch_size})</strong><br>Agent executed up to <b>${s.max_batch_size}</b> tool calls concurrently in a single batch.`;
+    const errTip = `<strong>Failed / Non-Success Calls (${errs})</strong><br>Failed or cancelled LLM calls: <b>${s.failed_llm}</b><br>Failed or timed-out tool calls: <b>${s.failed_tools}</b>`;
+    const compactTip = `<strong>Context Compaction Detected</strong><br>Prompt size dropped by <b>≥30%</b> from <b>≥10,000</b> tokens between consecutive LLM calls (history summarization/truncation).`;
     return `
       <div class="sess-item ${s.session_id === state.selectedId ? "active" : ""}" data-sid="${esc(s.session_id)}">
         <div class="sess-top">
-          <span class="sess-id mono">${esc(s.session_id.slice(0, 12))}</span>
-          <span class="mono" style="font-size:11px;color:var(--accent)">${fmtDur(s.wall_ms)}</span>
+          <span class="sess-id mono" ${tipAttr(idTip)}>${esc(s.session_id.slice(0, 12))}</span>
+          <span class="mono" style="font-size:11px;color:var(--accent)" ${tipAttr(wallTip)}>${fmtDur(s.wall_ms)}</span>
         </div>
         <div class="sess-sub">
-          <span>${s.turns}T · ${s.llm_calls} LLM · ${s.tool_calls} tools</span>
-          <span>cache ${s.cache_pct}%</span>
-          ${s.max_batch_size >= 2 ? `<span class="pill">batch×${s.max_batch_size}</span>` : ""}
-          ${errs ? `<span class="pill err">${errs} err</span>` : ""}
-          ${s.has_compaction ? `<span class="pill warn">compact</span>` : ""}
+          <span ${tipAttr(volTip)}>${s.turns}T · ${s.llm_calls} LLM · ${s.tool_calls} tools</span>
+          <span ${tipAttr(cacheTip)}>cache ${s.cache_pct}%</span>
+          ${s.max_batch_size >= 2 ? `<span class="pill" ${tipAttr(batchTip)}>batch×${s.max_batch_size}</span>` : ""}
+          ${errs ? `<span class="pill err" ${tipAttr(errTip)}>${errs} err</span>` : ""}
+          ${s.has_compaction ? `<span class="pill warn" ${tipAttr(compactTip)}>compact</span>` : ""}
         </div>
       </div>`;
   }).join("");
@@ -921,14 +976,14 @@ function renderHeader() {
   const idleMs = s.user_gaps.reduce((a, g) => a + g.duration_ms, 0);
   const cachePct = pTok > 0 ? `${(caTok * 100 / pTok).toFixed(1)}%` : "-";
   $("convoHeader").innerHTML = `
-    <div class="stat"><span class="k">Session</span><span class="v mono">${esc(s.session_id)}</span></div>
-    <div class="stat"><span class="k">Date</span><span class="v">${esc(s.date)}</span></div>
-    <div class="stat"><span class="k">Wall Clock</span><span class="v">${fmtDur(s.wall_ms)}</span></div>
-    <div class="stat"><span class="k">User Idle</span><span class="v" style="color:var(--idle)">${fmtDur(idleMs)}</span></div>
-    <div class="stat"><span class="k">Turns / LLM / Tools</span><span class="v">${s.turns.length} / ${llmCnt} / ${toolCnt}</span></div>
-    <div class="stat"><span class="k">Prompt / Comp / Cache</span><span class="v">${fmtTok(pTok)} / ${fmtTok(cTok)} / ${cachePct}</span></div>
-    <div class="stat"><span class="k">Models</span><span class="v">${esc([...models].join(", ") || "-")}</span></div>
-    <div class="stat"><span class="k">Errors</span><span class="v" style="color:${failCnt ? "var(--err)" : "var(--tool-ok)"}">${failCnt}</span></div>
+    <div class="stat" ${tipAttr("Anonymized unique conversation identifier from the trace shard.")}><span class="k">Session</span><span class="v mono">${esc(s.session_id)}</span></div>
+    <div class="stat" ${tipAttr("UTC partition date (YYYY-MM-DD) of the session.")}><span class="k">Date</span><span class="v">${esc(s.date)}</span></div>
+    <div class="stat" ${tipAttr("End-to-end elapsed time from the start of Turn 1 to the end of the final turn (including user idle gaps).")}><span class="k">Wall Clock</span><span class="v">${fmtDur(s.wall_ms)}</span></div>
+    <div class="stat" ${tipAttr("Sum of idle gaps between the end of one turn and the start of the next user turn.")}><span class="k">User Idle</span><span class="v" style="color:var(--idle)">${fmtDur(idleMs)}</span></div>
+    <div class="stat" ${tipAttr("User turns / Total LLM calls / Total individual tool invocations.")}><span class="k">Turns / LLM / Tools</span><span class="v">${s.turns.length} / ${llmCnt} / ${toolCnt}</span></div>
+    <div class="stat" ${tipAttr(`Summed across all LLM calls: ${pTok.toLocaleString()} prompt tokens (${caTok.toLocaleString()} cached), ${cTok.toLocaleString()} completion tokens.`)}><span class="k">Prompt / Comp / Cache</span><span class="v">${fmtTok(pTok)} / ${fmtTok(cTok)} / ${cachePct}</span></div>
+    <div class="stat" ${tipAttr("Distinct anonymized model labels invoked during this session.")}><span class="k">Models</span><span class="v">${esc([...models].join(", ") || "-")}</span></div>
+    <div class="stat" ${tipAttr("Non-Success LLM calls plus tool calls with status = 2 (failure/timeout).")}><span class="k">Errors</span><span class="v" style="color:${failCnt ? "var(--err)" : "var(--tool-ok)"}">${failCnt}</span></div>
   `;
 }
 
@@ -1357,7 +1412,6 @@ function renderTimeline() {
   wrap.innerHTML = svg;
 
   // Bind hover, click, double-click focus, and clickable turn headers.
-  const tip = $("tooltip");
   wrap.querySelectorAll(".turn-hdr").forEach((el) => {
     el.onclick = () => {
       const t = s.turns[Number(el.dataset.tidx)];
@@ -1366,13 +1420,8 @@ function renderTimeline() {
   });
   wrap.querySelectorAll(".ev-rect").forEach((rect) => {
     const ev = pk.eventById.get(rect.dataset.eid);
-    rect.addEventListener("mousemove", (e) => {
-      tip.style.display = "block";
-      tip.style.left = `${Math.min(window.innerWidth - 350, e.clientX + 12)}px`;
-      tip.style.top = `${Math.min(window.innerHeight - 140, e.clientY + 12)}px`;
-      tip.innerHTML = formatTooltip(ev, s.start_ms);
-    });
-    rect.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+    rect.addEventListener("mousemove", (e) => showTip(formatTooltip(ev, s.start_ms), e.clientX, e.clientY));
+    rect.addEventListener("mouseleave", hideTip);
     rect.addEventListener("click", (e) => {
       if (timelineDragged) return;
       e.stopPropagation();

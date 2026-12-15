@@ -47,6 +47,20 @@ Then open `http://127.0.0.1:8765` in your browser.
 | `--port` | `8765` | Bind port for the HTTP server |
 | `--self-test` | `false` | Run assert-based verification against `shard-0000` and exit |
 
+## Session Card Labels & Badges
+
+Each session row in the left sidebar summarizes the conversation at a glance (hovering any label, badge, or the `? Labels` pill in the web UI also displays an interactive breakdown):
+
+| Label / Badge | Meaning |
+|---------------|---------|
+| `e138aa9694f3` *(top-left)* | First 12 characters of the anonymized `session_id` (hover for full ID, UTC date, and models used) |
+| `12m 34s` *(top-right, blue)* | End-to-end session wall-clock span from the first event to the final event, including user idle gaps between turns |
+| `11T · 59 LLM · 33 tools` | Number of user **T**urns, **LLM** model invocations, and individual **tool** function calls |
+| `cache 77.8%` | Session-wide prompt KV-cache hit rate (`cached_tokens / prompt_tokens` across all LLM calls) |
+| `batch×N` | Shown when `max_batch_size >= 2`: maximum number of tool calls executed concurrently in a single parallel tool batch |
+| `N err` *(red)* | Shown when `failed_llm + failed_tools > 0`: total failed/cancelled LLM calls plus failed/timed-out tool calls (`status == 2`) |
+| `compact` *(amber)* | Context compaction detected: prompt token count dropped by `>= 30%` from `>= 10,000` tokens between consecutive LLM calls |
+
 ## Built-In On-Demand Metrics
 
 Metrics run over the active sidebar filter (or the currently selected session) via `/api/metrics/<id>`:
