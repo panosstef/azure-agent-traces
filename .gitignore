@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 .ipynb_checkpoints/
 .trace_viewer.sqlite*
+graphify-out/
 
 # Downloaded dataset & split JSON outputs
 traces/

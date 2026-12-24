@@ -6,8 +6,10 @@ Local web application for interactively inspecting individual Azure agentic codi
 
 | File | Description |
 |------|-------------|
-| [`trace_viewer.py`](trace_viewer.py) | Local HTTP server, parallel SQLite shard indexer, background shard downloader API, and on-demand metrics engine |
-| [`trace_viewer.html`](trace_viewer.html) | Single-page web UI (timeline view, session browser/filters, raw JSON view, metrics panel, in-browser Shard Manager, and interactive Agentic 101 tutorial with guided mock & real trace tours) |
+| [`trace_viewer.py`](trace_viewer.py) | CLI entry point for launching the local server or running `--self-test` |
+| [`viewer/`](viewer/) | Backend package: `indexer.py`, `filters.py`, `metrics.py`, `shards.py`, `server.py`, `mock_session.py`, `selftest.py` |
+| [`trace_viewer.html`](trace_viewer.html) | Web UI HTML shell loading assets from `static/` |
+| [`static/`](static/) | Stylesheet and JS modules (`styles.css`, `core.js`, `json.js`, `timeline.js`, `inspector.js`, `metrics.js`, `tutorial.js`, `shards.js`, `app.js`) |
 
 ## Requirements
 
@@ -93,7 +95,7 @@ Metrics run over the active sidebar filter (or the currently selected session) v
 
 ## Extending with Custom Metrics
 
-1. Add a function in `visualization/trace_viewer.py` with signature:
+1. Add a function in `visualization/viewer/metrics.py` with signature:
    ```python
    def metric_my_metric(conn, where_sql, params, session=None):
        return {
@@ -102,4 +104,4 @@ Metrics run over the active sidebar filter (or the currently selected session) v
            "table": {"columns": [...], "rows": [...]},
        }
    ```
-2. Register it in the `METRICS` dictionary in `visualization/trace_viewer.py`. It will appear automatically in the web UI.
+2. Register it in the `METRICS` dictionary in `visualization/viewer/metrics.py`. It will appear automatically in the web UI.

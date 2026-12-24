@@ -37,7 +37,7 @@ Interactive local web visualizer, shard downloader, and JSONL parser for explori
 
 | Folder / File | Purpose | Usage Guide |
 |---------------|---------|-------------|
-| [`visualization/`](visualization/) | Local web timeline viewer, parallel SQLite shard indexer, and on-demand metrics server (`trace_viewer.py`, `trace_viewer.html`) | [`visualization/README.md`](visualization/README.md) |
+| [`visualization/`](visualization/) | Local web timeline viewer, parallel SQLite shard indexer, and on-demand metrics server (`trace_viewer.py`, `viewer/`, `trace_viewer.html`, `static/`) | [`visualization/README.md`](visualization/README.md) |
 | [`download_shards.py`](download_shards.py) | Stdlib-only downloader that fetches and extracts `date=YYYY-MM-DD/*.jsonl.gz` shards from the upstream release | `python3 download_shards.py --help` |
 | [`parsing/`](parsing/) | Parallel JSONL-to-JSON shard splitter (`split_shards.py`) | [`parsing/README.md`](parsing/README.md) |
 | [`LICENSE`](LICENSE) | GNU General Public License v3.0 (`GPL-3.0`) for the tooling in this repository | — |
