@@ -4,7 +4,17 @@ Interactive local web visualizer, shard downloader, and JSONL parser for explori
 
 ## Quickstart
 
-1. **Download trace shards** from the upstream release into `traces/`:
+1. **Launch the interactive trace viewer**:
+
+   ```bash
+   python3 visualization/trace_viewer.py
+   ```
+
+   Open `http://127.0.0.1:8765` in your browser. You can start with an empty `traces/` folder — click **Download Shards** in the header (or the empty-state button) to browse, download, extract, and automatically index daily archives from the upstream release directly in the Web UI.
+
+   *(Tip: once shards are downloaded, pass `--shards 0 1 2` for an instant startup on a small subset of shards.)*
+
+2. **Optional — download trace shards from the CLI** into `traces/`:
 
    ```bash
    # List available date archives and compressed sizes
@@ -16,16 +26,6 @@ Interactive local web visualizer, shard downloader, and JSONL parser for explori
    # Or download all 7 days (~3.0 GiB compressed)
    python3 download_shards.py
    ```
-
-2. **Launch the interactive trace viewer**:
-
-   ```bash
-   python3 visualization/trace_viewer.py
-   ```
-
-   Open `http://127.0.0.1:8765` in your browser to browse sessions, inspect turn/LLM/tool execution timelines, view raw session JSON, and run on-demand aggregate metrics across filtered slices.
-
-   *(Tip: pass `--shards 0 1 2` for an instant startup on a small subset of shards.)*
 
 3. **Optional — split JSONL shards into individual per-session JSON files**:
 

@@ -6,8 +6,8 @@ Local web application for interactively inspecting individual Azure agentic codi
 
 | File | Description |
 |------|-------------|
-| [`trace_viewer.py`](trace_viewer.py) | Local HTTP server, parallel SQLite shard indexer, and on-demand metrics engine |
-| [`trace_viewer.html`](trace_viewer.html) | Single-page web UI (timeline view, session browser/filters, raw JSON view, metrics panel) |
+| [`trace_viewer.py`](trace_viewer.py) | Local HTTP server, parallel SQLite shard indexer, background shard downloader API, and on-demand metrics engine |
+| [`trace_viewer.html`](trace_viewer.html) | Single-page web UI (timeline view, session browser/filters, raw JSON view, metrics panel, in-browser Shard Manager, and interactive Agentic 101 tutorial with guided mock & real trace tours) |
 
 ## Requirements
 
@@ -31,7 +31,24 @@ python3 visualization/trace_viewer.py --host 0.0.0.0 --port 8080
 python3 visualization/trace_viewer.py --self-test
 ```
 
-Then open `http://127.0.0.1:8765` in your browser.
+Then open `http://127.0.0.1:8765` in your browser. You can start with an empty `traces/` directory and click **Download Shards** in the header to fetch, extract, and index daily archives directly from the Web UI (using the same logic as [`../download_shards.py`](../download_shards.py)).
+
+## Downloading & Indexing Shards in the Web UI
+
+Click **Download Shards** in the top header (or the empty-state CTA when no sessions are indexed yet) to:
+
+- Inspect all available `ghcp-coding-agent-2026` UTC date archives alongside local shard counts and indexed session counts.
+- Select individual dates, all missing dates, or all dates and download/extract/index them in the background with live progress, speed, and cancellation support.
+- Index already-downloaded local shards that have not been indexed yet.
+- Optionally re-download/overwrite existing dates.
+
+The server exposes these endpoints for the Shard Manager UI:
+
+- `GET /api/shards` *(supports `?refresh=1`)* — merged remote release metadata, local shard state, and SQLite index counts
+- `GET /api/shards/status` — lightweight job progress and `meta_version` polling endpoint
+- `POST /api/shards/download` — start a background download, extract, and index job (`{"dates": [...], "overwrite": false}`)
+- `POST /api/shards/index` — index already-downloaded local shards (`{"dates": [...]}` optional)
+- `POST /api/shards/cancel` — cooperatively cancel the active job
 
 ## CLI Options
 
